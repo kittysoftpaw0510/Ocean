@@ -756,7 +756,13 @@ Measured on 28 cores: a lighter copy of a 14-min 1080p video took 54 s at 17 % a
 
 ## Downloads
 
-Jobs are persisted (`downloads.json`) and resumed with HTTP ranges from a `.oceanpart` file. Destination
+Jobs are persisted (`downloads.json`) and resumed with HTTP ranges from a `.oceanpart` file. Several files from one
+request (a folder, a share, a selection) share a `GroupId`/`GroupName` (named by the app after what was picked; a
+request that ends up with one file to fetch is no group): the app shows them as one row (`DownloadGroupVm`: their
+bytes together, the files running now, one notice when all have settled), and `POST /api/downloads/groups/{id}/
+{pause|resume|cancel|retry|remove}` acts on all of them. `Here` with `Destination` (Download to…): the picked file goes
+straight into the chosen folder, a folder as itself (`<folder name>\<its sub-folders>`), a share under its name,
+files picked under the folder they have in common. Destination
 = `<download dir>\<peer name>\<relative path>` after sanitizing each segment (invalid characters,
 reserved device names, 200-char segment cap, unique suffix on collision); .NET handles paths beyond
 `MAX_PATH`. Up to N parallel jobs (setting), 3 automatic retries with back-off for transient errors.

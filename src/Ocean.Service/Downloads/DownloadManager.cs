@@ -25,6 +25,9 @@ internal sealed class DownloadJob
     public DateTimeOffset? CompletedAt { get; set; }
     public int Attempts { get; set; }
     public DateTimeOffset NotBefore { get; set; }
+    /// <summary>One folder (share, selection) downloaded together: its files share a group.</summary>
+    public string? GroupId { get; set; }
+    public string? GroupName { get; set; }
 
     [System.Text.Json.Serialization.JsonIgnore] public double SpeedBps { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public CancellationTokenSource? Cts { get; set; }
@@ -38,7 +41,7 @@ internal sealed class DownloadJob
     {
         Id = Id, PeerId = PeerId, PeerName = PeerName, ItemId = ItemId, Name = Name, RelPath = RelPath, Size = Size,
         Received = Received, Status = Status, Error = Error, Destination = Destination, CreatedAt = CreatedAt,
-        CompletedAt = CompletedAt, SpeedBps = Status == DownloadStatus.Running ? SpeedBps : 0,
+        CompletedAt = CompletedAt, SpeedBps = Status == DownloadStatus.Running ? SpeedBps : 0, GroupId = GroupId, GroupName = GroupName,
     };
 }
 
@@ -125,8 +128,35 @@ public sealed class DownloadManager : BackgroundService
 
         var baseDir = string.IsNullOrWhiteSpace(req.Destination) ? _config.Current.DownloadDir : req.Destination!;
         var peerDir = Path.Combine(baseDir, SafeNames.FileName(cat.NodeName, "peer"));
+        // a folder the user chose: what was picked goes straight in (a file as is, a folder as itself)
+        var here = req.Here && !string.IsNullOrWhiteSpace(req.Destination);
+        var picked = items as IList<ItemDto> ?? items.ToList();
+        var oneShare = picked.Select(i => i.ShareId).Distinct().Count() <= 1;
+        var common = picked.Count == 0 ? "" : picked.Select(i => FolderPath.Normalize(i.Folder)).Aggregate(CommonFolder);
+        string HereRelPath(ItemDto i)
+        {
+            var name = i.Name.Replace('/', '_').Replace('\\', '_');
+            var folder = FolderPath.Normalize(i.Folder);
+            if (!string.IsNullOrEmpty(req.ShareId))
+            {
+                var f = FolderPath.Normalize(req.Folder);
+                var top = f.Length > 0 ? FolderPath.Name(f) : shareNames.GetValueOrDefault(req.ShareId!, "Shared");
+                return FolderPath.Combine(top, FolderPath.Rebase(folder, f, "")) + "/" + name;
+            }
+            if (picked.Count == 1) return name;
+            // several picked: as they are under the folder they have in common (their share's name when from several)
+            return oneShare ? FolderPath.Combine(FolderPath.Rebase(folder, common, ""), name).TrimStart('/')
+                            : FolderPath.Combine(shareNames.GetValueOrDefault(i.ShareId, "Shared"), folder) + "/" + name;
+        }
         var created = new List<DownloadJobDto>();
         var skipped = 0;
+        // several files from one request (a folder, a share, a selection): one group, shown as one download
+        var many = !string.IsNullOrEmpty(req.ShareId) || (req.ItemIds?.Count ?? 0) > 1;
+        var groupName = !string.IsNullOrWhiteSpace(req.GroupName) ? req.GroupName!.Trim()
+            : !string.IsNullOrEmpty(req.ShareId) ? (FolderPath.Normalize(req.Folder) is { Length: > 0 } f ? FolderPath.Name(f) : shareNames.GetValueOrDefault(req.ShareId!, "Shared"))
+            : null;
+        var groupId = many ? Core.Crypto.Passwords.ShortId(8) : null;
+        var fresh = new List<DownloadJob>();
         lock (_lock)
         {
             foreach (var item in items)
@@ -134,7 +164,8 @@ public sealed class DownloadManager : BackgroundService
                 if (_jobs.Any(j => j.PeerId == req.PeerId && j.ItemId == item.Id && j.Status is DownloadStatus.Queued or DownloadStatus.Running or DownloadStatus.Paused))
                     continue;
                 // Same structure as shown in Ocean: <node>\<share>\<folders...>\<file>
-                var destination = Path.Combine(peerDir, SafeNames.RelPathToLocal(LocalRelPath(item)));
+                var destination = here ? Path.Combine(baseDir, SafeNames.RelPathToLocal(HereRelPath(item)))
+                                       : Path.Combine(peerDir, SafeNames.RelPathToLocal(LocalRelPath(item)));
                 // Already downloaded (same place, same size): don't fetch it again as "name (2)".
                 try { if (File.Exists(destination) && new FileInfo(destination).Length == item.Size) { skipped++; continue; } } catch { }
                 var job = new DownloadJob
@@ -143,16 +174,50 @@ public sealed class DownloadManager : BackgroundService
                     Name = item.Name, RelPath = LocalRelPath(item), Size = item.Size, Status = DownloadStatus.Queued,
                     Destination = destination,
                     CreatedAt = DateTimeOffset.UtcNow,
+                    GroupId = groupId, GroupName = groupId is null ? null : groupName,
                 };
                 _jobs.Add(job);
-                created.Add(job.ToDto());
+                fresh.Add(job);
             }
+            // (only one file to fetch after all: an ordinary download)
+            if (fresh.Count == 1) { fresh[0].GroupId = null; fresh[0].GroupName = null; }
+            else foreach (var j in fresh) j.GroupName ??= $"{fresh.Count} files";
+            created.AddRange(fresh.Select(j => j.ToDto()));
         }
         Persist();
         foreach (var dto in created) _events.Publish("download", dto);
         Wake();
         if (skipped > 0) _log.LogInformation("{Skipped} video(s) already downloaded; not fetched again", skipped);
         return created;
+    }
+
+    /// <summary>
+    /// One action on every file of a group (a folder downloaded together): pause, resume, cancel, retry (the failed and
+    /// canceled ones) or remove (the finished ones leave the list); how many files it applied to.
+    /// </summary>
+    public int ForGroup(string groupId, string action)
+    {
+        List<string> ids;
+        lock (_lock) ids = _jobs.Where(j => j.GroupId == groupId).Select(j => j.Id).ToList();
+        var n = 0;
+        foreach (var id in ids)
+            if (action switch
+            {
+                "pause" => Pause(id),
+                "resume" => Resume(id),
+                "cancel" => Cancel(id),
+                "retry" => Retry(id),
+                "remove" => Remove(id),
+                _ => false,
+            }) n++;
+        return n;
+    }
+
+    /// <summary>The folder two folders have in common ("" when none).</summary>
+    private static string CommonFolder(string a, string b)
+    {
+        while (a.Length > 0 && !FolderPath.IsUnder(b, a)) a = FolderPath.Parent(a);
+        return a;
     }
 
     public bool Cancel(string id)

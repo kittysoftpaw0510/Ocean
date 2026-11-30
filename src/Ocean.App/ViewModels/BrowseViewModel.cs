@@ -1,3 +1,4 @@
+using System.IO;
 using System.Diagnostics;
 using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -436,7 +437,14 @@ public partial class BrowseViewModel : ObservableObject
             foreach (var i in _all.Where(i => i.Dto.ShareId == SelectedShare?.Id && !i.IsLocked && Core.Naming.FolderPath.IsUnder(i.Dto.Folder, f.Path)))
                 ids.Add(i.Id);
         if (ids.Count == 0) return;
-        await EnqueueAsync(new DownloadRequestDto { PeerId = Peer.Id, ItemIds = ids.ToList() }, $"{ids.Count} videos");
+        // one folder picked (and nothing else): that folder, as "Download folder" does; else the files picked
+        var folders = Entries.OfType<FolderVm>().Where(f => f.IsSelected).ToList();
+        if (folders.Count == 1 && !Items.Any(i => i.IsSelected) && SelectedShare?.Id is { } sid)
+        {
+            await EnqueueAsync(new DownloadRequestDto { PeerId = Peer.Id, ShareId = sid, Folder = folders[0].Path }, folders[0].Name);
+            return;
+        }
+        await EnqueueAsync(new DownloadRequestDto { PeerId = Peer.Id, ItemIds = ids.ToList() }, $"{ids.Count} files");
     }
 
     [RelayCommand]
@@ -449,7 +457,7 @@ public partial class BrowseViewModel : ObservableObject
             var ids = _all.Where(i => !i.IsLocked).Select(i => i.Id).ToList();
             if (ids.Count == 0) return;
             if (!await _main.Dialogs.ConfirmAsync("Download everything?", $"Download all {ids.Count} videos ({Format.Bytes(_all.Where(i => !i.IsLocked).Sum(i => i.Size))}) from {Peer.Label}?", "Download")) return;
-            await EnqueueAsync(new DownloadRequestDto { PeerId = Peer.Id, ItemIds = ids }, $"{ids.Count} videos");
+            await EnqueueAsync(new DownloadRequestDto { PeerId = Peer.Id, ItemIds = ids }, $"Everything from {Peer.Label}");
             return;
         }
         if (chip.IsLocked) { if (!await UnlockShareAsync(chip)) return; }
@@ -467,10 +475,48 @@ public partial class BrowseViewModel : ObservableObject
         await EnqueueAsync(new DownloadRequestDto { PeerId = Peer.Id, ShareId = chip.Id }, chip.Name);
     }
 
-    private async Task EnqueueAsync(DownloadRequestDto req, string label)
+    // ---- "Download to…": into a folder the user picks (the last one is offered first next time)
+    private string? _into;
+    private static readonly string LastPlaceFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ocean", "download-to.txt");
+
+    private string? PickDownloadPlace()
     {
+        string? last = null;
+        try { if (File.Exists(LastPlaceFile)) last = File.ReadAllText(LastPlaceFile).Trim(); } catch { }
+        var dir = _main.Dialogs.PickFolder("Download to", last ?? _main.DownloadsVm.DownloadDir);
+        if (dir is null) return null;
+        // (Ocean's service, which saves the files, doesn't see the drive letters mapped for this Windows user)
         try
         {
+            if (dir.StartsWith(@"\\", StringComparison.Ordinal) || new DriveInfo(Path.GetPathRoot(dir)!).DriveType == DriveType.Network)
+            {
+                _main.Toast("Choose a folder on this PC", "Ocean can't save into network drives or shared folders. Pick a folder on one of this PC's own drives.", "warn");
+                return null;
+            }
+        }
+        catch { }
+        try { Directory.CreateDirectory(Path.GetDirectoryName(LastPlaceFile)!); File.WriteAllText(LastPlaceFile, dir); } catch { }
+        return dir;
+    }
+
+    private async Task IntoAsync(Func<Task> download)
+    {
+        if (PickDownloadPlace() is not { } dir) return;
+        _into = dir;
+        try { await download(); } finally { _into = null; }
+    }
+
+    [RelayCommand] private Task DownloadTo(ItemVm? item) => IntoAsync(() => DownloadCommand.ExecuteAsync(item));
+    [RelayCommand] private Task DownloadFolderTo(FolderVm? folder) => IntoAsync(() => DownloadFolderCommand.ExecuteAsync(folder));
+    [RelayCommand] private Task DownloadSelectedTo() => IntoAsync(() => DownloadSelectedCommand.ExecuteAsync(null));
+    [RelayCommand] private Task DownloadShareTo(ShareChipVm? chip) => IntoAsync(() => DownloadShareCommand.ExecuteAsync(chip));
+
+    private async Task EnqueueAsync(DownloadRequestDto req, string label)
+    {
+        if (_into is { } into) { req.Destination = into; req.Here = true; label += $" → {into}"; }
+        try
+        {
+            req.GroupName ??= label; // (several files: one row on the Downloads page, under this name)
             var jobs = await _main.Api.PostAsync<List<DownloadJobDto>>("/api/downloads", req);
             var n = jobs?.Count ?? 0;
             if (n > 0 && IsOffline)

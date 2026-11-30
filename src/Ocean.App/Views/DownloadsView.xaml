@@ -1,6 +1,7 @@
 <UserControl x:Class="Ocean.App.Views.DownloadsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Ocean.App.ViewModels">
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -92,10 +93,11 @@
                        Visibility="{Binding IsEmpty, Converter={StaticResource InvBoolToVis}}"/>
         </StackPanel>
 
-        <ListBox Grid.Row="2" ItemsSource="{Binding Jobs}" Margin="12,0">
+        <!-- single downloads, and folders downloaded together (one row each), newest first -->
+        <ListBox Grid.Row="2" ItemsSource="{Binding Rows}" Margin="12,0">
             <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
-            <ListBox.ItemTemplate>
-                <DataTemplate>
+            <ListBox.Resources>
+                <DataTemplate DataType="{x:Type vm:DownloadVm}">
                     <Border Margin="12,3" CornerRadius="10" Background="{StaticResource Bg2}" BorderBrush="{StaticResource Border}" BorderThickness="1" Padding="14,10">
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -158,7 +160,97 @@
                         </Grid>
                     </Border>
                 </DataTemplate>
-            </ListBox.ItemTemplate>
+                <!-- a folder downloaded together: one bar for all of it, which file comes now under it; its files when unfolded -->
+                <DataTemplate DataType="{x:Type vm:DownloadGroupVm}">
+                    <Border Margin="12,3" CornerRadius="10" Background="{StaticResource Bg2}" BorderBrush="{StaticResource Border}" BorderThickness="1" Padding="14,10">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Glyph}" FontSize="18" Margin="0,0,14,0" VerticalAlignment="Top">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+                                            <Setter Property="Foreground" Value="{StaticResource Blue}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsDone}" Value="True"><Setter Property="Foreground" Value="{StaticResource New}"/></DataTrigger>
+                                                <DataTrigger Binding="{Binding IsFailed}" Value="True"><Setter Property="Foreground" Value="{StaticResource Danger}"/></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock TextTrimming="CharacterEllipsis">
+                                        <Run Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold"/><Run Text="   "/><Run Text="{Binding FilesText, Mode=OneWay}" Foreground="{StaticResource TextDim}" FontSize="12"/>
+                                    </TextBlock>
+                                    <TextBlock Style="{StaticResource Dim}" Margin="0,2,0,0">
+                                        <Run Text="from "/><Run Text="{Binding PeerName, Mode=OneWay}"/>
+                                    </TextBlock>
+                                    <Grid Margin="0,6,0,0" Visibility="{Binding ShowBar, Converter={StaticResource BoolToVis}}">
+                                        <ProgressBar Value="{Binding Percent, Mode=OneWay}" Maximum="100" Height="6">
+                                            <ProgressBar.Style>
+                                                <Style TargetType="ProgressBar" BasedOn="{StaticResource {x:Type ProgressBar}}">
+                                                    <Style.Triggers><DataTrigger Binding="{Binding IsPaused}" Value="True"><Setter Property="Opacity" Value="0.45"/></DataTrigger></Style.Triggers>
+                                                </Style>
+                                            </ProgressBar.Style>
+                                        </ProgressBar>
+                                    </Grid>
+                                    <TextBlock Text="{Binding StatusText}" Margin="0,4,0,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsFailed}" Value="True"><Setter Property="Foreground" Value="{StaticResource Danger}"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <!-- which file comes now, how many are done -->
+                                    <TextBlock Text="{Binding NowText}" Style="{StaticResource Dim}" FontSize="11.5" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
+                                               Visibility="{Binding NowText, Converter={StaticResource NullToVis}}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                    <Button Style="{StaticResource BtnIcon}" Content="&#xE8DA;" ToolTip="Open the folder" AutomationProperties.Name="Open the folder" Visibility="{Binding HasDone, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding DataContext.OpenGroupFolderCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+                                    <Button Style="{StaticResource BtnIcon}" Content="&#xE769;" ToolTip="Pause all of it (what came so far is kept)" AutomationProperties.Name="Pause" Visibility="{Binding CanPause, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding DataContext.PauseGroupCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+                                    <Button Style="{StaticResource BtnIcon}" Content="&#xE768;" ToolTip="Resume from where it stopped" AutomationProperties.Name="Resume" Visibility="{Binding IsPaused, Converter={StaticResource BoolToVis}}"
+                                            Foreground="{StaticResource Accent}"
+                                            Command="{Binding DataContext.ResumeGroupCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+                                    <Button Style="{StaticResource BtnIcon}" Content="&#xE72C;" ToolTip="Try the files that didn't come again" AutomationProperties.Name="Retry" Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding DataContext.RetryGroupCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+                                    <Button Style="{StaticResource BtnIcon}" Content="&#xE711;" ToolTip="Cancel the rest" AutomationProperties.Name="Cancel" Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding DataContext.CancelGroupCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+                                    <Button Style="{StaticResource BtnIcon}" Content="&#xE74D;" ToolTip="Remove from list (the files stay)" AutomationProperties.Name="Remove from list" Visibility="{Binding IsActive, Converter={StaticResource InvBoolToVis}}"
+                                            Command="{Binding DataContext.RemoveGroupCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+                                    <Button Content="&#xE70D;" ToolTip="Its files" AutomationProperties.Name="Show its files" Command="{Binding ToggleFilesCommand}" Margin="2,0,0,0">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource BtnIcon}">
+                                                <Setter Property="FontSize" Value="11"/>
+                                                <Style.Triggers><DataTrigger Binding="{Binding Expanded}" Value="True"><Setter Property="Content" Value="&#xE70E;"/><Setter Property="Foreground" Value="{StaticResource Accent}"/></DataTrigger></Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                            <!-- its files, one line each -->
+                            <ItemsControl ItemsSource="{Binding Files}" Margin="32,10,8,0" Visibility="{Binding Expanded, Converter={StaticResource BoolToVis}}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,2">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="11" Foreground="{StaticResource TextDim}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12.5" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Text}" VerticalAlignment="Center" ToolTip="{Binding RelPath}"/>
+                                            <TextBlock Grid.Column="2" Text="{Binding StatusText}" Style="{StaticResource Dim}" FontSize="11.5" Margin="12,0,0,0" VerticalAlignment="Center" MaxWidth="320" TextTrimming="CharacterEllipsis"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ListBox.Resources>
         </ListBox>
 
         <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">

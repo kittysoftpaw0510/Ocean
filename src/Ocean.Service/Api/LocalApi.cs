@@ -459,6 +459,8 @@ public static class LocalApi
         // what others download from me right now; one of them at full speed (past the upload limit) or back
         g.MapGet("/uploads", (UploadBoard board) => Results.Json(board.List(), Json.Options));
         g.MapPost("/uploads/{id}/fullspeed", (string id, bool? on, UploadBoard board) => board.SetFullSpeed(id, on ?? true) ? Results.Ok() : Results.NotFound());
+        // a folder downloaded together: one action on all its files (pause, resume, cancel, retry, remove)
+        g.MapPost("/downloads/groups/{groupId}/{action}", (string groupId, string action, DownloadManager dl) => Results.Json(new { applied = dl.ForGroup(groupId, action) }));
         g.MapPost("/downloads/{id}/pause", (string id, DownloadManager dl) => dl.Pause(id) ? Results.Ok() : Results.NotFound());
         g.MapPost("/downloads/{id}/resume", (string id, DownloadManager dl) => dl.Resume(id) ? Results.Ok() : Results.NotFound());
         g.MapDelete("/downloads/{id}", (string id, DownloadManager dl) => dl.Remove(id) ? Results.Ok() : Results.NotFound());

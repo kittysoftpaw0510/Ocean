@@ -21,7 +21,7 @@ public interface IDialogs
     Task<string?> PromptAsync(string title, string message, string initial, string okLabel);
     /// <summary>Lets the user pick a folder of a share ("" = its root), optionally creating a new one. Null = cancelled.</summary>
     Task<string?> PickShareFolderAsync(string title, string shareName, IReadOnlyList<string> folders, string current);
-    string? PickFolder(string title);
+    string? PickFolder(string title, string? startIn = null);
     string[]? PickFiles(string title);
     void ShowError(string title, string message);
     /// <summary>The "Node info" window for one node.</summary>

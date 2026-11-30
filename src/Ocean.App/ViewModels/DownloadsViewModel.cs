@@ -1,3 +1,5 @@
+using System.IO;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -13,6 +15,9 @@ public partial class DownloadVm : ObservableObject
     public string Name { get; }
     public string RelPath { get; }
     public DateTimeOffset CreatedAt { get; }
+    /// <summary>Part of a folder (share, selection) downloaded together: shown in its group's row.</summary>
+    public string? GroupId { get; }
+    public string? GroupName { get; }
     [ObservableProperty] private long _size;
     [ObservableProperty] private long _received;
     [ObservableProperty] private DownloadStatus _status;
@@ -22,7 +27,7 @@ public partial class DownloadVm : ObservableObject
 
     public DownloadVm(DownloadJobDto d, string? peerName = null)
     {
-        Id = d.Id; PeerName = peerName ?? d.PeerName; Name = d.Name; RelPath = d.RelPath; CreatedAt = d.CreatedAt;
+        Id = d.Id; PeerName = peerName ?? d.PeerName; Name = d.Name; RelPath = d.RelPath; CreatedAt = d.CreatedAt; GroupId = d.GroupId; GroupName = d.GroupName;
         Update(d);
     }
 
@@ -62,6 +67,100 @@ public partial class DownloadVm : ObservableObject
         var s = (Size - Received) / SpeedBps;
         return s < 60 ? $"{s:0}s left" : s < 3600 ? $"{s / 60:0} min left" : $"{s / 3600:0.#} h left";
     }
+}
+
+/// <summary>
+/// A folder (share, selection) downloaded together: one row, one progress bar for all its bytes, and under it which
+/// file is coming now and how many are done. Its files are listed when unfolded; the buttons act on all of them.
+/// </summary>
+public partial class DownloadGroupVm : ObservableObject
+{
+    public string GroupId { get; }
+    public string Name { get; }
+    public string PeerName { get; }
+    public ObservableCollection<DownloadVm> Files { get; } = new();
+    [ObservableProperty] private bool _expanded;
+
+    public DownloadGroupVm(string groupId, string name, string peerName) { GroupId = groupId; Name = name; PeerName = peerName; }
+
+    public DateTimeOffset CreatedAt => Files.Count == 0 ? DateTimeOffset.MinValue : Files.Max(f => f.CreatedAt);
+    public int Count => Files.Count;
+    public int DoneCount => Files.Count(f => f.IsDone);
+    public int FailedCount => Files.Count(f => f.Status is DownloadStatus.Failed or DownloadStatus.Canceled);
+    public long Size => Files.Sum(f => f.Size);
+    public long Received => Files.Sum(f => f.IsDone ? f.Size : f.Received);
+    public double SpeedBps => Files.Where(f => f.Status == DownloadStatus.Running).Sum(f => f.SpeedBps);
+    public double Percent => Size > 0 ? Math.Clamp(Received * 100.0 / Size, 0, 100) : 0;
+
+    /// <summary>Not over yet: some file waits, comes or is paused.</summary>
+    public bool IsActive => Files.Any(f => f.IsActive);
+    public bool IsRunning => Files.Any(f => f.Status == DownloadStatus.Running);
+    /// <summary>Paused: nothing comes or waits, some are paused.</summary>
+    public bool IsPaused => !Files.Any(f => f.Status is DownloadStatus.Queued or DownloadStatus.Running) && Files.Any(f => f.IsPaused);
+    public bool CanPause => Files.Any(f => f.CanPause);
+    public bool IsDone => Files.Count > 0 && Files.All(f => f.IsDone);
+    public bool IsFailed => !IsActive && FailedCount > 0;
+    public bool CanRetry => FailedCount > 0;
+    public bool HasDone => DoneCount > 0;
+    public bool ShowBar => !IsDone && !IsFailed;
+    public string Glyph => IsDone ? "\uE8B7" : IsFailed ? "\uE783" : IsPaused ? "\uE769" : IsRunning ? "\uE896" : "\uE823";
+    public string FilesText => Count == 1 ? "1 file" : $"{Count} files";
+
+    /// <summary>The big line: how far all of it is.</summary>
+    public string StatusText
+    {
+        get
+        {
+            if (IsDone) return $"Done  ·  {FilesText}  ·  {Format.Bytes(Size)}";
+            if (IsFailed) return $"{FailedCount} of {Count} not downloaded  ·  {DoneCount} done";
+            var of = $"{Format.Bytes(Received)} of {Format.Bytes(Size)}";
+            if (IsPaused) return $"Paused at {Percent:0}%  ·  {of}";
+            if (!IsRunning) return Files.FirstOrDefault(f => f.Status == DownloadStatus.Queued && f.Error is not null)?.Error ?? $"Queued  ·  {of}";
+            var speed = SpeedBps;
+            var left = speed > 0 && Size > Received ? (Size - Received) / speed : 0;
+            var eta = left <= 0 ? "" : left < 60 ? $"  ·  {left:0}s left" : left < 3600 ? $"  ·  {left / 60:0} min left" : $"  ·  {left / 3600:0.#} h left";
+            return $"{of}{(speed > 0 ? "  ·  " + Format.Speed(speed) : "")}{eta}";
+        }
+    }
+
+    /// <summary>The small line under the bar: which file comes now, and how many are done.</summary>
+    public string NowText
+    {
+        get
+        {
+            var done = $"{DoneCount} of {Count} done";
+            if (IsDone) return "";
+            if (IsFailed) return "Not downloaded: " + string.Join(", ", Files.Where(f => f.Status is DownloadStatus.Failed or DownloadStatus.Canceled).Take(3).Select(f => f.Name)) + (FailedCount > 3 ? "…" : "");
+            var now = Files.Where(f => f.Status == DownloadStatus.Running).Select(f => f.Name).ToList();
+            if (now.Count > 0) return $"Now: {string.Join(", ", now.Take(2))}{(now.Count > 2 ? "…" : "")}  ·  {done}" + (FailedCount > 0 ? $"  ·  {FailedCount} failed" : "");
+            return done + (FailedCount > 0 ? $"  ·  {FailedCount} failed" : "");
+        }
+    }
+
+    /// <summary>Where it goes on this PC: the folder all its files are in.</summary>
+    public string Folder
+    {
+        get
+        {
+            var dirs = Files.Select(f => Path.GetDirectoryName(f.Destination) ?? "").Where(d => d.Length > 0).ToList();
+            if (dirs.Count == 0) return "";
+            var common = dirs[0];
+            foreach (var d in dirs.Skip(1))
+                while (common.Length > 0 && !(d.Equals(common, StringComparison.OrdinalIgnoreCase) || d.StartsWith(common + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                    common = Path.GetDirectoryName(common) ?? "";
+            return common;
+        }
+    }
+
+    public void Refresh()
+    {
+        foreach (var p in new[] { nameof(Count), nameof(DoneCount), nameof(FailedCount), nameof(Size), nameof(Received), nameof(SpeedBps), nameof(Percent),
+                     nameof(IsActive), nameof(IsRunning), nameof(IsPaused), nameof(CanPause), nameof(IsDone), nameof(IsFailed), nameof(CanRetry), nameof(HasDone),
+                     nameof(ShowBar), nameof(Glyph), nameof(FilesText), nameof(StatusText), nameof(NowText) })
+            OnPropertyChanged(p);
+    }
+
+    [RelayCommand] private void ToggleFiles() => Expanded = !Expanded;
 }
 
 /// <summary>A download another PC is making of one of my files, as I send it.</summary>
@@ -108,6 +207,11 @@ public partial class DownloadsViewModel : ObservableObject
 {
     private readonly MainViewModel _main;
     public ObservableCollection<DownloadVm> Jobs { get; } = new();
+    /// <summary>What the page lists, newest first: single downloads, and folders downloaded together (one row each).</summary>
+    public ObservableCollection<object> Rows { get; } = new();
+    private readonly Dictionary<string, DownloadGroupVm> _groups = new(StringComparer.Ordinal);
+
+    public DownloadGroupVm? GroupOf(string? groupId) => groupId is not null && _groups.TryGetValue(groupId, out var g) ? g : null;
     /// <summary>What others download from me right now (empty: the section doesn't show).</summary>
     public ObservableCollection<UploadVm> Sending { get; } = new();
     [ObservableProperty] private int _sendingCount;
@@ -124,8 +228,8 @@ public partial class DownloadsViewModel : ObservableObject
         try
         {
             var list = await _main.Api.GetAsync<List<DownloadJobDto>>("/api/downloads") ?? new();
-            Jobs.Clear();
-            foreach (var d in list) Jobs.Add(new DownloadVm(d, PeerLabel(d)));
+            Jobs.Clear(); Rows.Clear(); _groups.Clear();
+            foreach (var d in list.OrderBy(d => d.CreatedAt)) Add(new DownloadVm(d, PeerLabel(d)));
             Recount();
             SetSending(await _main.Api.GetAsync<List<UploadDto>>("/api/uploads") ?? new());
         }
@@ -164,16 +268,66 @@ public partial class DownloadsViewModel : ObservableObject
     public void Upsert(DownloadJobDto d)
     {
         var vm = Jobs.FirstOrDefault(j => j.Id == d.Id);
-        if (vm is null) Jobs.Insert(0, new DownloadVm(d, PeerLabel(d)));
-        else vm.Update(d);
+        if (vm is null) Add(new DownloadVm(d, PeerLabel(d)));
+        else { vm.Update(d); GroupOf(vm.GroupId)?.Refresh(); }
         Recount();
+    }
+
+    /// <summary>A new download: on top of the list, or into its folder's row (which comes on top when it is new).</summary>
+    private void Add(DownloadVm vm)
+    {
+        Jobs.Insert(0, vm);
+        if (vm.GroupId is not { } gid) { Rows.Insert(0, vm); return; }
+        if (!_groups.TryGetValue(gid, out var g))
+        {
+            _groups[gid] = g = new DownloadGroupVm(gid, vm.GroupName ?? "Files", vm.PeerName);
+            Rows.Insert(0, g);
+        }
+        g.Files.Add(vm);
+        g.Refresh();
     }
 
     public void RemoveJob(string id)
     {
         var vm = Jobs.FirstOrDefault(j => j.Id == id);
-        if (vm is not null) Jobs.Remove(vm);
+        if (vm is not null)
+        {
+            Jobs.Remove(vm);
+            if (GroupOf(vm.GroupId) is { } g)
+            {
+                g.Files.Remove(vm);
+                if (g.Files.Count == 0) { Rows.Remove(g); _groups.Remove(g.GroupId); } else g.Refresh();
+            }
+            else Rows.Remove(vm);
+        }
         Recount();
+    }
+
+    // ---- a folder downloaded together: one action on all its files
+    private async Task OnGroup(DownloadGroupVm? g, string action, string fail)
+    {
+        if (g is null) return;
+        try { await _main.Api.PostAsync($"/api/downloads/groups/{g.GroupId}/{action}"); } catch (Exception ex) { _main.Error(fail, ex); }
+    }
+    [RelayCommand] private Task PauseGroup(DownloadGroupVm? g) => OnGroup(g, "pause", "Could not pause");
+    [RelayCommand] private Task ResumeGroup(DownloadGroupVm? g) => OnGroup(g, "resume", "Could not resume");
+    [RelayCommand] private Task CancelGroup(DownloadGroupVm? g) => OnGroup(g, "cancel", "Could not cancel");
+    [RelayCommand] private Task RetryGroup(DownloadGroupVm? g) => OnGroup(g, "retry", "Could not retry");
+    [RelayCommand] private Task RemoveGroup(DownloadGroupVm? g) => OnGroup(g, "remove", "Could not remove");
+
+    [RelayCommand]
+    private void OpenGroupFolder(DownloadGroupVm? g)
+    {
+        if (g is null) return;
+        try
+        {
+            var dir = g.Folder;
+            // (nothing of it here yet: the nearest folder that is)
+            while (dir.Length > 0 && !Directory.Exists(dir)) dir = Path.GetDirectoryName(dir) ?? "";
+            if (dir.Length == 0) { OpenDownloadsFolder(); return; }
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+        }
+        catch { }
     }
 
     private void Recount()
@@ -183,7 +337,7 @@ public partial class DownloadsViewModel : ObservableObject
         var speed = running.Sum(j => j.SpeedBps);
         Summary = ActiveCount == 0 ? (Jobs.Count == 0 ? "" : $"{Jobs.Count(j => j.IsDone)} completed")
                                    : $"{ActiveCount} active{(speed > 0 ? "  ·  " + Format.Speed(speed) : "")}";
-        IsEmpty = Jobs.Count == 0;
+        IsEmpty = Rows.Count == 0;
         _main.ActiveDownloads = ActiveCount;
     }
 

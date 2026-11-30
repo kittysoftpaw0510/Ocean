@@ -343,6 +343,9 @@ public sealed class DownloadJobDto
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
     public double SpeedBps { get; set; }
+    /// <summary>The files of one folder (share, selection) downloaded together share a group: one row, one progress bar.</summary>
+    public string? GroupId { get; set; }
+    public string? GroupName { get; set; }
 }
 
 public sealed class DownloadRequestDto
@@ -353,6 +356,13 @@ public sealed class DownloadRequestDto
     /// <summary>With ShareId: only this folder (and its subfolders).</summary>
     public string? Folder { get; set; }
     public string? Destination { get; set; }
+    /// <summary>What the user picked (a folder's name, a share's...): several files from one request are one group, shown as one download.</summary>
+    public string? GroupName { get; set; }
+    /// <summary>
+    /// A folder the user chose for it (with <see cref="Destination"/>): what was picked goes straight in (a file as is,
+    /// a folder as itself with its sub-folders), not under &lt;PC&gt;\&lt;share&gt;\ as in the downloads folder.
+    /// </summary>
+    public bool Here { get; set; }
 }
 
 public sealed class MoveItemsDto

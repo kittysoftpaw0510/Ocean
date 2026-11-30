@@ -123,9 +123,10 @@ public partial class MainWindow : Window, IDialogs
     public Task<string?> PickShareFolderAsync(string title, string shareName, IReadOnlyList<string> folders, string current)
         => Task.FromResult(FolderPickerWindow.Show(Owner_, title, shareName, folders, current));
 
-    public string? PickFolder(string title)
+    public string? PickFolder(string title, string? startIn = null)
     {
         var dlg = new OpenFolderDialog { Title = title, Multiselect = false };
+        if (startIn is { Length: > 0 } && Directory.Exists(startIn)) dlg.InitialDirectory = startIn;
         return dlg.ShowDialog(Owner_) == true ? dlg.FolderName : null;
     }
 

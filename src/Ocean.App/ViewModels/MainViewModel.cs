@@ -561,6 +561,18 @@ public partial class MainViewModel : ObservableObject
                     var dto = Json.Deserialize<DownloadJobDto>(data);
                     if (dto is null) break;
                     var before = DownloadsVm.Jobs.FirstOrDefault(j => j.Id == dto.Id)?.Status;
+                    if (dto.GroupId is { } gid)
+                    {
+                        // a folder downloaded together: one notice when all of it has settled
+                        var wasActive = DownloadsVm.GroupOf(gid)?.IsActive ?? true;
+                        DownloadsVm.Upsert(dto);
+                        if (DownloadsVm.GroupOf(gid) is { IsActive: false } g && wasActive && before is not null)
+                        {
+                            if (g.IsDone) Toast("Download complete", $"{g.Name}  ·  {g.FilesText}", "success", () => ShowDownloads());
+                            else if (g.FailedCount > 0) Toast("Download finished with problems", $"{g.Name}: {g.FailedCount} of {g.Count} not downloaded", "warn", () => ShowDownloads());
+                        }
+                        break;
+                    }
                     DownloadsVm.Upsert(dto);
                     if (dto.Status == DownloadStatus.Done && before != DownloadStatus.Done)
                         Toast("Download complete", dto.Name, "success", () => ShowDownloads());

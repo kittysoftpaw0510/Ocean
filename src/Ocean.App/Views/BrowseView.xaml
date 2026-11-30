@@ -64,6 +64,9 @@
             <MenuItem Header="Download" Command="{Binding PlacementTarget.Tag.DownloadCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}">
                 <MenuItem.Icon><TextBlock Text="&#xE896;" Style="{StaticResource Icon}"/></MenuItem.Icon>
             </MenuItem>
+            <MenuItem Header="Download to…" Command="{Binding PlacementTarget.Tag.DownloadToCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}">
+                <MenuItem.Icon><TextBlock Text="&#xE8DA;" Style="{StaticResource Icon}"/></MenuItem.Icon>
+            </MenuItem>
             <MenuItem Header="Copy stream link" Command="{Binding PlacementTarget.Tag.CopyLinkCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}">
                 <MenuItem.Icon><TextBlock Text="&#xE71B;" Style="{StaticResource Icon}"/></MenuItem.Icon>
             </MenuItem>
@@ -89,6 +92,9 @@
             </MenuItem>
             <MenuItem Header="Download folder" Command="{Binding PlacementTarget.Tag.DownloadFolderCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}">
                 <MenuItem.Icon><TextBlock Text="&#xE896;" Style="{StaticResource Icon}"/></MenuItem.Icon>
+            </MenuItem>
+            <MenuItem Header="Download folder to…" Command="{Binding PlacementTarget.Tag.DownloadFolderToCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}">
+                <MenuItem.Icon><TextBlock Text="&#xE8DA;" Style="{StaticResource Icon}"/></MenuItem.Icon>
             </MenuItem>
         </ContextMenu>
 
@@ -521,15 +527,21 @@
             </StackPanel>
 
             <StackPanel Orientation="Horizontal">
-                <Button Style="{StaticResource BtnPrimary}" Command="{Binding DownloadSelectedCommand}" Visibility="{Binding SelectedCount, Converter={StaticResource CountToVis}}" Margin="0,0,8,0">
+                <Button Style="{StaticResource BtnPrimary}" Command="{Binding DownloadSelectedCommand}" Visibility="{Binding SelectedCount, Converter={StaticResource CountToVis}}" Margin="0,0,2,0">
                     <TextBlock Foreground="{StaticResource AccentText}"><Run Text="Download "/><Run Text="{Binding SelectedCount, Mode=OneWay}"/><Run Text=" selected"/></TextBlock>
                 </Button>
-                <Button Style="{StaticResource BtnGhost}" Command="{Binding DownloadShareCommand}" CommandParameter="{Binding SelectedShare}" ToolTip="Download every video shown in this share to your PC">
+                <Button Style="{StaticResource BtnPrimary}" Command="{Binding DownloadSelectedToCommand}" Visibility="{Binding SelectedCount, Converter={StaticResource CountToVis}}" Margin="0,0,8,0"
+                        Padding="8,0" ToolTip="Download the selected ones into a folder you choose" AutomationProperties.Name="Download selected to a folder">
+                    <TextBlock Text="&#xE8DA;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentText}"/>
+                </Button>
+                <Button Style="{StaticResource BtnGhost}" Command="{Binding DownloadShareCommand}" CommandParameter="{Binding SelectedShare}" ToolTip="Download every file shown here to your downloads folder">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE896;" Style="{StaticResource Icon}" Margin="0,0,8,0"/>
                         <TextBlock Text="{Binding DownloadAllLabel}"/>
                     </StackPanel>
                 </Button>
+                <Button Style="{StaticResource BtnIcon}" Content="&#xE8DA;" Command="{Binding DownloadShareToCommand}" CommandParameter="{Binding SelectedShare}" Margin="2,0,0,0"
+                        ToolTip="Download it into a folder you choose" AutomationProperties.Name="Download to a folder"/>
             </StackPanel>
         </c:FitBar>
 
