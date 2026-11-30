@@ -77,6 +77,14 @@ public sealed class ProgressConverter : IMultiValueConverter
     public object[] ConvertBack(object value, Type[] t, object? p, CultureInfo c) => throw new NotSupportedException();
 }
 
+/// <summary>A fraction (0..1) of a width: [fraction, width] → fraction × width.</summary>
+public sealed class FractionWidthConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type t, object? p, CultureInfo c)
+        => values.Length >= 2 && values[0] is double f && values[1] is double w && !double.IsNaN(w) ? Math.Max(0, Math.Clamp(f, 0, 1) * w) : 0d;
+    public object[] ConvertBack(object value, Type[] t, object? p, CultureInfo c) => throw new NotSupportedException();
+}
+
 public sealed class InitialsBrushConverter : IValueConverter
 {
     private static readonly Color[] Palette =

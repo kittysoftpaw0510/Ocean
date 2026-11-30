@@ -65,6 +65,23 @@
             <TextBlock x:Name="SpeedOsdText" FontSize="26" FontWeight="SemiBold" Foreground="White"/>
         </Border>
 
+        <!-- gone on from where I stopped: says so, and offers to start over (a few seconds) -->
+        <Border x:Name="ResumePill" Background="#D9101826" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="16" Padding="14,4,6,4"
+                HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="20,0,0,118" Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="ResumePillText" Foreground="White" FontSize="13" VerticalAlignment="Center"/>
+                <Button Content="Start over" Click="StartOver_Click" Margin="10,0,0,0" Padding="10,3" Cursor="Hand" Foreground="#5EEAD4" FontSize="13" FontWeight="SemiBold"
+                        Background="Transparent" BorderThickness="0" AutomationProperties.Name="Start over">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Bd" Background="Transparent" CornerRadius="12" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border>
+                            <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="#26FFFFFF"/></Trigger></ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+            </StackPanel>
+        </Border>
+
         <!-- buffering -->
         <ProgressBar IsIndeterminate="True" Height="3" VerticalAlignment="Top" Visibility="{Binding IsBuffering, Converter={StaticResource BoolToVis}}"/>
 

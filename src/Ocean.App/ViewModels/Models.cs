@@ -203,6 +203,10 @@ public partial class ItemVm : ObservableObject
     public bool IsUnlockedProtected => Dto.Lock is not null && Dto.Unlocked;
     public string UnlockedTip => Dto.Lock?.Mode == AccessMode.Ask ? "Only people the owner approves can open this video: you are approved." : "Password protected video: you unlocked it on this PC.";
     public bool IsNew => Dto.IsNew;
+    /// <summary>How far I got in it before (0..1; 0: not started, or watched to the end), for the line on its card.</summary>
+    public double Progress => Services.ResumeStore.Get(PeerId, Id) is { Duration: > 0 } e ? Math.Clamp(e.Position / e.Duration, 0.02, 1) : 0;
+    public bool HasProgress => Progress > 0;
+    public void RefreshProgress() { OnPropertyChanged(nameof(Progress)); OnPropertyChanged(nameof(HasProgress)); }
     public bool IsMine => Dto.IsMine;
     public string LockText => Dto.Lock?.Mode == AccessMode.Password ? "Password protected" : Dto.Lock?.Mode == AccessMode.Ask ? "Owner approval required" : "";
     /// <summary>"  ·  Light" when the owner has a lighter copy for watching, "  ·  Preparing…" while it is being made.</summary>

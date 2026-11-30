@@ -219,6 +219,18 @@
                         <TextBlock Text="{Binding KindBadge}" FontSize="9.5" FontWeight="Bold" Foreground="#E8EEF8" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Border>
+                <!-- how far I got in it before: a line along the bottom -->
+                <Grid VerticalAlignment="Bottom" Height="3" Margin="6,0,6,3" Visibility="{Binding HasProgress, Converter={StaticResource BoolToVis}}" ToolTip="Watched part of it: opening it goes on from there">
+                    <Border Background="#66FFFFFF" CornerRadius="1.5"/>
+                    <Border Background="#FFEF4444" CornerRadius="1.5" HorizontalAlignment="Left">
+                        <Border.Width>
+                            <MultiBinding Converter="{StaticResource FractionWidth}">
+                                <Binding Path="Progress"/>
+                                <Binding Path="ActualWidth" RelativeSource="{RelativeSource AncestorType=Grid}"/>
+                            </MultiBinding>
+                        </Border.Width>
+                    </Border>
+                </Grid>
                 <!-- locked overlay -->
                 <Border CornerRadius="8" Background="#99000000" Visibility="{Binding IsLocked, Converter={StaticResource BoolToVis}}">
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">

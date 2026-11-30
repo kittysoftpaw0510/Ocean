@@ -334,6 +334,26 @@ public partial class PlayerView : UserControl
         try { Media.SpeedRatio = _vm.Speed; } catch { }
     }
 
+    private readonly DispatcherTimer _resumePill = new() { Interval = TimeSpan.FromSeconds(8) };
+
+    /// <summary>"Resumed at 12:34 · Start over", for a few seconds.</summary>
+    private void ShowResumed(double at)
+    {
+        ResumePillText.Text = "Resumed at " + Core.Format.Duration(TimeSpan.FromSeconds(at));
+        ResumePill.Visibility = Visibility.Visible;
+        _resumePill.Tick -= HideResumed; _resumePill.Tick += HideResumed;
+        _resumePill.Stop(); _resumePill.Start();
+    }
+
+    private void HideResumed(object? sender, EventArgs e) { _resumePill.Stop(); ResumePill.Visibility = Visibility.Collapsed; }
+
+    private void StartOver_Click(object sender, RoutedEventArgs e)
+    {
+        HideResumed(null, EventArgs.Empty);
+        SeekTo(0);
+        Focus();
+    }
+
     private void ShowOsd(string text)
     {
         SpeedOsdText.Text = text;
@@ -435,7 +455,7 @@ public partial class PlayerView : UserControl
         {
             _vm.PositionSeconds = start;
             BeginSeek(start);
-            if (start == resume && !_vm.QuietStart) ShowOsd("Resumed at " + Core.Format.Duration(TimeSpan.FromSeconds(start)));
+            if (start == resume && !_vm.QuietStart) ShowResumed(start);
         }
         _vm.QuietStart = false;
         _opened = true;

@@ -107,7 +107,13 @@ public partial class MainViewModel : ObservableObject
         if (item.IsText) { AppLog.Info("Viewer", $"text {item.Name} from {peer.Label}"); Viewer.OpenText(Entry(item)); return; }
         // any other file: Ocean can't show it, it is downloaded
         if (item.IsFile) { _ = BrowseFor(peer).DownloadCommand.ExecuteAsync(item); return; }
-        if (item.IsPlayable) { Player.Open(item, Api.StreamUrl(peer.Id, item.Id, item.Name), peer, startAt); return; }
+        if (item.IsPlayable)
+        {
+            // watched part of it before: on from there (2 s earlier, to pick the thread up again), as video sites do
+            if (startAt <= 0 && ResumeStore.Get(peer.Id, item.Id) is { } was) startAt = Math.Max(0, was.Position - 2);
+            Player.Open(item, Api.StreamUrl(peer.Id, item.Id, item.Name), peer, startAt);
+            return;
+        }
         AppLog.Info("Viewer", $"{(item.IsPdf ? "pdf" : "picture")} {item.Name} from {peer.Label}");
         if (item.IsPdf) { Viewer.OpenPdf(Entry(item)); return; }
         var pictures = Pictures(item, siblings, i => i.IsImage && !i.IsLocked && i.Dto.ShareId == item.Dto.ShareId && i.Dto.Folder == item.Dto.Folder);
@@ -1339,6 +1345,9 @@ public partial class MainViewModel : ObservableObject
         last.PositionSeconds = last.Finished ? 0 : Math.Max(0, position);
         ShowResumeCard(last);
         if (persist) LastPlayedStore.Save(last);
+        // and where this one stands, for opening it again from anywhere (its card shows how far it got)
+        ResumeStore.Set(peer.Id, item.Id, last.PositionSeconds, last.DurationSeconds, last.Finished, persist);
+        item.RefreshProgress();
     }
 
     private void ShowResumeCard(LastPlayed last)

@@ -55,6 +55,7 @@
     <c:EqualsConverter x:Key="Equals"/>
     <c:EqualsToVisibilityConverter x:Key="EqualsToVis"/>
     <c:ProgressConverter x:Key="Progress"/>
+    <c:FractionWidthConverter x:Key="FractionWidth"/>
     <c:InitialsBrushConverter x:Key="InitialsBrush"/>
     <c:WidthMinusConverter x:Key="WidthMinus"/>
 
