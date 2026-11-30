@@ -91,6 +91,7 @@ public partial class PlayerView : UserControl
         switch (e.PropertyName)
         {
             case nameof(PlayerViewModel.Generation):
+                HideResumed(null, EventArgs.Empty); // (another video: what was said about the last one goes)
                 Start();
                 break;
             case nameof(PlayerViewModel.Volume):
@@ -118,7 +119,7 @@ public partial class PlayerView : UserControl
                 SetChrome(true);
                 break;
             case nameof(PlayerViewModel.IsOpen):
-                if (!_vm.IsOpen) Stop();
+                if (!_vm.IsOpen) { HideResumed(null, EventArgs.Empty); Stop(); }
                 break;
             case nameof(PlayerViewModel.Notes):
                 HookNotes();
@@ -385,6 +386,7 @@ public partial class PlayerView : UserControl
     private void SeekTo(double seconds)
     {
         if (_vm is null) return;
+        HideResumed(null, EventArgs.Empty);
         if (_vm.ControlsLocked && !_syncing) { ShowOsd("The host controls playback"); return; }
         var d = _vm.DurationSeconds;
         seconds = Math.Max(0, d > 0 ? Math.Min(seconds, d) : seconds);
