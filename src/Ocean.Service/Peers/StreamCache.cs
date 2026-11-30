@@ -288,6 +288,83 @@ public sealed class StreamCache
     /// very first bytes had to come from it).
     /// </summary>
     /// <param name="ahead">The read-ahead itself (it doesn't wait for its own blocks).</param>
+    /// <summary>
+    /// Reads a video ahead of its player the way a browser does: one request from <paramref name="from"/> on, read
+    /// only as far as <paramref name="limit"/> allows (it is asked before every piece, with how far it got), so the
+    /// bytes come at the video's own pace; at the limit it simply stops reading (the connection waits, the sender
+    /// with it) and goes on as the limit moves. It ends at the next part already here, at the end of the file,
+    /// when <paramref name="limit"/> says -1 (a seek: start again elsewhere), or after 20 s at the limit (a pause:
+    /// the connection is let go, the next read opens another). Returns how far it got. The blocks it is about to
+    /// read are marked, so the player's own requests wait for them instead of fetching them a second time.
+    /// </summary>
+    public async Task<long> FollowAsync(string peerId, ItemDto item, long from, Func<long, long> limit, AheadMark mark, CancellationToken ct)
+    {
+        var size = item.Size;
+        if (!Enabled || from >= size) return from;
+        var entry = Open(Key(peerId, item), size, create: true);
+        if (entry is null) return from;
+        var buf = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        var p = from / BlockSize * BlockSize; // (whole blocks, so they can be marked complete)
+        try
+        {
+            using var file = File.OpenHandle(entry.DataPath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, FileOptions.Asynchronous);
+            var blocks = (int)((size + BlockSize - 1) / BlockSize);
+            var b0 = (int)(p / BlockSize);
+            var k = b0;
+            while (k < blocks && !entry.Has(k)) k++;
+            var end = Math.Min(size - 1, (long)k * BlockSize - 1);
+            if (end < p) return p;
+            using var resp = await _peers.OpenStreamAsync(peerId, item.Id, $"bytes={p}-{end}", ct);
+            if (resp.StatusCode != HttpStatusCode.PartialContent || resp.Content.Headers.ContentRange is not { From: { } start } || start != p)
+            {
+                if (resp.IsSuccessStatusCode) throw new IOException("The other PC ignored the requested range");
+                throw await PeerStatusException.FromAsync(resp);
+            }
+            await using var src = await resp.Content.ReadAsStreamAsync(ct);
+            var nextMark = b0;
+            var waitingSince = DateTime.MinValue;
+            while (p <= end)
+            {
+                var allowed = limit(p);
+                if (allowed < 0) break;                                   // a seek: elsewhere now
+                Interlocked.Exchange(ref mark.FetchingFrom, p);
+                Interlocked.Exchange(ref mark.FetchingTo, Math.Min(end, Math.Max(p, allowed)));
+                if (p > allowed)
+                {
+                    // far enough ahead: don't read (the sender waits), a moment at a time; a long pause lets it go
+                    if (waitingSince == DateTime.MinValue) waitingSince = DateTime.UtcNow;
+                    else if (DateTime.UtcNow - waitingSince > TimeSpan.FromSeconds(20)) break;
+                    await Task.Delay(100, ct);
+                    continue;
+                }
+                waitingSince = DateTime.MinValue;
+                var want = (int)Math.Min(buf.Length, end - p + 1);
+                int r;
+                using (var stall = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    stall.CancelAfter(StallTimeout);
+                    try { r = await src.ReadAsync(buf.AsMemory(0, want), stall.Token); }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new IOException($"Nothing from the other PC for {StallTimeout.TotalSeconds:0} s"); }
+                }
+                if (r <= 0) throw new IOException("The other PC stopped sending");
+                await RandomAccess.WriteAsync(file, buf.AsMemory(0, r), p, ct);
+                while (nextMark < k && entry.BlockEnd(nextMark) <= p + r - 1)
+                {
+                    if (entry.Mark(nextMark) % PersistEvery == 0) Save(entry);
+                    nextMark++;
+                }
+                p += r;
+            }
+            return Math.Min(p, (long)nextMark * BlockSize); // (what is marked complete)
+        }
+        finally
+        {
+            Interlocked.Exchange(ref mark.FetchingFrom, -1); Interlocked.Exchange(ref mark.FetchingTo, -1);
+            ArrayPool<byte>.Shared.Return(buf);
+            Close(entry);
+        }
+    }
+
     public async Task CopyAsync(string peerId, ItemDto item, long from, long to, Stream dest, bool fill, bool download, CancellationToken ct, bool ahead = false)
     {
         var size = item.Size;

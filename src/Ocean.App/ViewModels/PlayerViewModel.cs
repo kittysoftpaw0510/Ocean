@@ -317,6 +317,10 @@ public partial class PlayerViewModel : ObservableObject
         return Uri.UnescapeDataString(end < 0 ? rest : rest[..end]);
     }
 
+    // the band shown: how far ahead (eased), and where and when it was last drawn
+    private double _shownAhead, _shownAt = -1;
+    private DateTime _shownWhen;
+
     // the video last told to the service (peer, item): when the player leaves it, it is let go of there
     private (string Peer, string Item)? _told;
 
@@ -342,10 +346,17 @@ public partial class PlayerViewModel : ObservableObject
             // from the playhead as far as it is loaded ahead (a video's bytes don't follow its time evenly: drawing
             // byte ranges on a time bar put them in the wrong places)
             var d = DurationSeconds;
+            // the player reads in bursts, so what is loaded beyond its reading jumps: the band eases towards it
+            // (a few seconds) instead of jumping, and starts afresh after a jump in the video
+            var pos = PositionSeconds;
+            var jumped = _shownAt < 0 || Math.Abs(pos - _shownAt) > 3 + (DateTime.UtcNow - _shownWhen).TotalSeconds * Math.Max(1, Speed);
+            _shownAhead = jumped ? b.AheadSeconds : _shownAhead + (b.AheadSeconds - _shownAhead) * 0.35;
+            _shownAt = pos; _shownWhen = DateTime.UtcNow;
+            var ahead = _shownAhead;
             Buffered = b.Local ? new List<(double, double)> { (0, 1) }
-                : d > 0 && b.AheadSeconds >= 0.5 ? new List<(double, double)> { (PositionSeconds / d, Math.Min(1, (PositionSeconds + b.AheadSeconds) / d)) }
+                : d > 0 && ahead >= 0.5 ? new List<(double, double)> { (pos / d, Math.Min(1, (pos + ahead) / d)) }
                 : Array.Empty<(double, double)>();
-            BufferText = b.Local ? "On this PC" : b.AheadSeconds >= 1 ? $"Loaded {Core.Format.Duration(TimeSpan.FromSeconds(b.AheadSeconds))} ahead" : "";
+            BufferText = b.Local ? "On this PC" : ahead >= 1 ? $"Loaded {Core.Format.Duration(TimeSpan.FromSeconds(ahead))} ahead" : "";
         }
         catch { }
         finally { _bufferBusy = false; }
@@ -640,7 +651,7 @@ public partial class PlayerViewModel : ObservableObject
         PositionSeconds = 0;
         DurationSeconds = item.DurationMs / 1000.0;
         ClearLoop(); // A-B points belong to one video
-        Buffered = Array.Empty<(double, double)>(); BufferText = "";
+        Buffered = Array.Empty<(double, double)>(); BufferText = ""; _shownAt = -1;
         IsOpen = true;
         Generation++;
         _bufferTick.Start();

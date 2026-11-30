@@ -792,8 +792,12 @@ Downloads read through the stream cache (below), so whatever was already watched
   average bit rate only until then, and after a seek until its first request; its pace there is measured from that)
   the missing
   blocks up to 10 s ahead (whatever its bit rate makes that, at most 128 MB and a tenth of the cache; 8 MB when its
-  length is unknown) are fetched as watching, up to that mark and 4 MB at a time at most, once less
-  than 7 s are left; the player's own requests wait up to 3 s for a block being read ahead
+  length is unknown) are fetched as watching, the way a browser does (`StreamCache.FollowAsync`): one request
+  from the first missing byte, read only as far as 10 s beyond the player, asked again before every 64 KB, so the
+  bytes come at the video's own pace and the connection simply waits at the mark; a seek ends it (another starts
+  there), so does a pause of 20 s at the mark (the next read opens one). Before, it fetched 4 MB pieces once less
+  than 7 s were left: bursts, and a seek bar band that jumped. The seconds told back are measured from a line
+  fitted through the player's (time, byte) of the last seconds, not its last read (it reads in bursts); the player's own requests wait up to 3 s for a block being read ahead
   (`StreamCache.AheadMark`) and otherwise fetch one block, so nothing comes twice; a new video replaces the session,
   15 s without a post, or `POST /api/peers/{id}/buffer/close` from the player (closed, or another video), ends it,
   and the video leaves the cache at once (`StreamCache.Forget`; still read by a download or a bridge: when that

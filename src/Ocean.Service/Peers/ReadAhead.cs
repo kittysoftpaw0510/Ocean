@@ -15,8 +15,8 @@ namespace Ocean.Service.Peers;
 public sealed class ReadAhead : IDisposable
 {
     // a fixed time ahead of the playhead, whatever the video: its bytes follow from its bit rate
-    private const double AheadSeconds = 10, RefillBelowSeconds = 7;
-    private const long MinAhead = 1L * 1024 * 1024, MaxAhead = 128L * 1024 * 1024, Chunk = 4L * 1024 * 1024, UnknownRate = 8L * 1024 * 1024;
+    private const double AheadSeconds = 10;
+    private const long MinAhead = 1L * 1024 * 1024, MaxAhead = 128L * 1024 * 1024, UnknownRate = 8L * 1024 * 1024;
     private static readonly TimeSpan Idle = TimeSpan.FromSeconds(15);
     /// <summary>What stays behind the playhead (seeking back that far is instant; further back comes again).</summary>
     private const double BehindSeconds = 60;
@@ -67,6 +67,7 @@ public sealed class ReadAhead : IDisposable
             return new BufferDto { Size = item.Size, Ranges = new() { new[] { 0L, item.Size - 1 } }, Local = true };
         var at = Position(item, seconds);
         var rate = AverageRate(item);
+        long? reference = null;
         if (_cache.Enabled)
         {
             Session? old = null, s;
@@ -76,8 +77,15 @@ public sealed class ReadAhead : IDisposable
                 else { old = _s; _s = s = new Session { PeerId = peerId, Item = item }; }
                 var now = DateTime.UtcNow;
                 s.Touched = now;
-                // a seek: the time jumped (more than a few seconds off from playing on, or back)
-                if (s.LastSeconds >= 0 && Math.Abs(seconds - (s.LastSeconds + (now - s.LastTold).TotalSeconds)) > 4) { s.SeekedAt = now; s.Samples.Clear(); }
+                // a seek: the time jumped, more than a few seconds away from both playing on and standing still
+                // (paused, the time stays where it was: that is no seek, the player's place still counts)
+                if (s.LastSeconds >= 0)
+                {
+                    var played = (now - s.LastTold).TotalSeconds;
+                    var offPlaying = Math.Abs(seconds - (s.LastSeconds + played));
+                    var offPaused = Math.Abs(seconds - s.LastSeconds);
+                    if (Math.Min(offPlaying, offPaused) > 4) { s.SeekedAt = now; s.Samples.Clear(); }
+                }
                 s.LastSeconds = seconds; s.LastTold = now;
                 if (s.PlayerAt >= 0 && now - s.PlayerAtTime < TimeSpan.FromSeconds(30) && s.PlayerAtTime > s.SeekedAt)
                 {
@@ -86,8 +94,9 @@ public sealed class ReadAhead : IDisposable
                     if (s.Samples.Count > 0 && (seconds < s.Samples.Last().Sec || at < s.Samples.Last().Byte)) s.Samples.Clear(); // (a seek back)
                     s.Samples.Enqueue((seconds, at));
                     while (s.Samples.Count > 20) s.Samples.Dequeue();
-                    var (f, l) = (s.Samples.Peek(), s.Samples.Last());
-                    if (l.Sec - f.Sec >= 4 && l.Byte > f.Byte) s.Rate = (l.Byte - f.Byte) / (l.Sec - f.Sec);
+                    // a line through the last seconds of (time, byte read): its slope is the video's pace here, and it
+                    // says where the player is on average (it reads in bursts; the line doesn't jump with them)
+                    if (Fit(s.Samples) is { } line) { s.Rate = line.Slope; reference = Math.Clamp((long)(line.At0 + line.Slope * seconds), 0, item.Size - 1); }
                 }
                 s.At = at;
                 if (s.Rate > 0) rate = s.Rate;
@@ -97,8 +106,10 @@ public sealed class ReadAhead : IDisposable
             _cache.Keep(peerId, item); // (while it is open, a long pause doesn't let it expire)
         }
         var ranges = _cache.Cached(peerId, item).Select(r => new[] { r.From, r.To }).ToList();
-        var run = ranges.FirstOrDefault(r => r[0] <= at && r[1] >= at);
-        var ahead = run is null ? 0 : run[1] - at + 1;
+        // how far it is loaded beyond the player (on average: see the line above), in seconds of the video here
+        var from = reference is { } r0 && r0 <= at ? r0 : at;
+        var run = ranges.FirstOrDefault(r => r[0] <= from && r[1] >= from) ?? ranges.FirstOrDefault(r => r[0] <= at && r[1] >= at);
+        var ahead = run is null ? 0 : run[1] - from + 1;
         // loaded to its very end: all the rest of it is here
         var seconds_ = run is not null && run[1] >= item.Size - 1 && item.DurationMs is > 0 ? Math.Max(0, item.DurationMs.Value / 1000.0 - seconds)
                      : rate > 0 ? ahead / rate : 0;
@@ -114,6 +125,18 @@ public sealed class ReadAhead : IDisposable
             s.PlayerAt = position; s.PlayerAtTime = DateTime.UtcNow;
             Interlocked.Exchange(ref s.At, position);
         }
+    }
+
+    /// <summary>The straight line through (time, byte) points (least squares): null with too few or too short.</summary>
+    private static (double At0, double Slope)? Fit(IEnumerable<(double Sec, long Byte)> points)
+    {
+        var p = points.ToList();
+        if (p.Count < 4 || p[^1].Sec - p[0].Sec < 4) return null;
+        double n = p.Count, sx = p.Sum(x => x.Sec), sy = p.Sum(x => (double)x.Byte), sxx = p.Sum(x => x.Sec * x.Sec), sxy = p.Sum(x => x.Sec * x.Byte);
+        var d = n * sxx - sx * sx;
+        if (d <= 0) return null;
+        var slope = (n * sxy - sx * sy) / d;
+        return slope > 0 ? ((sy - slope * sx) / n, slope) : null;
     }
 
     private static double AverageRate(ItemDto item) => item.DurationMs is > 0 ? item.Size * 1000.0 / item.DurationMs.Value : 0;
@@ -166,8 +189,6 @@ public sealed class ReadAhead : IDisposable
         var ct = s.Cts.Token;
         var item = s.Item;
         var window = Window(item);
-        // topped up only once less than this is left (fetching in bursts, not a trickle all the time)
-        var refill = (long)(window * (RefillBelowSeconds / AheadSeconds));
         var fetched = 0L;
         // what stays of it while it plays: a minute behind the playhead and what is read ahead, never more than the
         // cache's size (the video being watched is in use: the cache's own clean-up can't touch it)
@@ -175,6 +196,13 @@ public sealed class ReadAhead : IDisposable
         var behind = Math.Clamp(rate > 0 ? (long)(rate * BehindSeconds) : 32L * 1024 * 1024, MinBehind, MaxBehind);
         behind = Math.Max(StreamCache.BlockSize, Math.Min(behind, _cache.Capacity - window * 2));
         var trimmedAt = DateTime.MinValue; var trimmed = 0L;
+        // every few seconds: what is far behind the player (or far ahead, after a seek back) goes
+        void TrimNow(long at)
+        {
+            if (DateTime.UtcNow - trimmedAt < TimeSpan.FromSeconds(5)) return;
+            trimmedAt = DateTime.UtcNow;
+            trimmed += _cache.Trim(s.PeerId, item, at - behind, at + Window(item, s.Rate) * 2 + StreamCache.BlockSize);
+        }
         _log.LogInformation("reading ahead of the player: {Name} from {Peer} (about {MB} MB ahead)", item.Name, _peers.NameOf(s.PeerId), window / (1024 * 1024));
         try
         {
@@ -184,31 +212,26 @@ public sealed class ReadAhead : IDisposable
                 var at = Interlocked.Read(ref s.At);
                 // (the video's pace where it plays now, once known)
                 window = Window(item, s.Rate);
-                refill = (long)(window * (RefillBelowSeconds / AheadSeconds));
-                // every few seconds: what is far behind the playhead (or far ahead, after a seek back) goes
-                if (DateTime.UtcNow - trimmedAt > TimeSpan.FromSeconds(5))
-                {
-                    trimmedAt = DateTime.UtcNow;
-                    trimmed += _cache.Trim(s.PeerId, item, at - behind, at + window * 2 + Chunk);
-                }
-                // enough loaded ahead (more than the refill mark, without a gap): nothing to do now
-                var gapAt = _cache.FirstMissing(s.PeerId, item, at, at + refill - 1);
-                var next = gapAt is null ? null : _cache.FirstMissing(s.PeerId, item, at, at + window - 1);
+                TrimNow(at);
+                // the first part not here within 10 s of where the player is: from there one request follows the player
+                var next = _cache.FirstMissing(s.PeerId, item, at, at + window - 1);
                 if (next is not { } from || !_peers.IsOnline(s.PeerId))
                 {
-                    try { await Task.Delay(500, ct); } catch (OperationCanceledException) { break; }
+                    try { await Task.Delay(300, ct); } catch (OperationCanceledException) { break; }
                     continue;
                 }
-                // up to the 10 s mark, no further (in the cache's 1 MB blocks), at most a chunk at a time
-                var to = Math.Min(item.Size - 1, Math.Min(from + Chunk - 1, Math.Max(from, at + window - 1)));
-                // (only up to the next part already here)
-                var gap = _cache.Cached(s.PeerId, item).FirstOrDefault(r => r.From > from);
-                if (gap.To > 0 && gap.From - 1 < to) to = gap.From - 1;
-                Interlocked.Exchange(ref s.Mark.FetchingFrom, from); Interlocked.Exchange(ref s.Mark.FetchingTo, to);
                 try
                 {
-                    await _cache.CopyAsync(s.PeerId, item, from, to, Stream.Null, fill: true, download: false, ct, ahead: true);
-                    fetched += to - from + 1;
+                    // read only as far as 10 s beyond the player, as it moves; a jump of the player elsewhere ends it
+                    var startAt = at;
+                    var reached = await _cache.FollowAsync(s.PeerId, item, from, p =>
+                    {
+                        var now = Interlocked.Read(ref s.At);
+                        TrimNow(now); // (while it follows: the following can last the whole video)
+                        if (now < startAt - StreamCache.BlockSize || now > p + Window(item, s.Rate)) return -1;
+                        return now + Window(item, s.Rate) - 1;
+                    }, s.Mark, ct);
+                    fetched += Math.Max(0, reached - from);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
                 catch (PeerStatusException ex) when (ex.Status is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Gone)
@@ -221,7 +244,6 @@ public sealed class ReadAhead : IDisposable
                     _log.LogDebug("reading ahead of {Name}: {Msg}", item.Name, ex.Message);
                     try { await Task.Delay(2000, ct); } catch (OperationCanceledException) { break; }
                 }
-                finally { Interlocked.Exchange(ref s.Mark.FetchingFrom, -1); Interlocked.Exchange(ref s.Mark.FetchingTo, -1); }
             }
         }
         finally
