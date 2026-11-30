@@ -24,11 +24,12 @@ public sealed class PeerMedia
     private readonly StreamCache _cache;
     private readonly DownloadManager _downloads;
     private readonly UploadScheduler _uploads;
+    private readonly ReadAhead _ahead;
     private readonly ILogger<PeerMedia> _log;
 
-    public PeerMedia(PeerService peers, StreamCache cache, DownloadManager downloads, UploadScheduler uploads, ILogger<PeerMedia> log)
+    public PeerMedia(PeerService peers, StreamCache cache, DownloadManager downloads, UploadScheduler uploads, ReadAhead ahead, ILogger<PeerMedia> log)
     {
-        _peers = peers; _cache = cache; _downloads = downloads; _uploads = uploads; _log = log;
+        _peers = peers; _cache = cache; _downloads = downloads; _uploads = uploads; _ahead = ahead; _log = log;
     }
 
     public async Task ServeAsync(HttpContext ctx, string peerId, string itemId)
@@ -48,7 +49,8 @@ public sealed class PeerMedia
             return;
         }
 
-        await ServeCachedAsync(ctx, peerId, item);
+        // (where the player really reads: reading ahead follows it)
+        await ServeCachedAsync(ctx, peerId, item, played: pos => _ahead.PlayerRead(peerId, item.Id, pos));
     }
 
     /// <summary>
@@ -86,7 +88,7 @@ public sealed class PeerMedia
         finally { slot?.Dispose(); }
     }
 
-    private async Task ServeCachedAsync(HttpContext ctx, string peerId, ItemDto item, Stream? dest = null, bool download = false)
+    private async Task ServeCachedAsync(HttpContext ctx, string peerId, ItemDto item, Stream? dest = null, bool download = false, Action<long>? played = null)
     {
         var size = item.Size;
         var res = ctx.Response;
@@ -116,7 +118,9 @@ public sealed class PeerMedia
 
         try
         {
-            await _cache.CopyAsync(peerId, item, from, to, dest ?? res.Body, fill: true, download, ctx.RequestAborted);
+            var into = dest ?? res.Body;
+            if (played is not null) { played(from); into = new ReportingStream(into, from, played); }
+            await _cache.CopyAsync(peerId, item, from, to, into, fill: true, download, ctx.RequestAborted);
         }
         catch (Exception ex) when (!res.HasStarted && ex is PeerStatusException or PeerUnavailableException or HttpRequestException)
         {
@@ -199,4 +203,33 @@ public sealed class PeerMedia
         else return null;
         return from >= size || from > to ? new ByteRange(0, 0, false) : new ByteRange(from, to, true);
     }
+}
+
+/// <summary>Write-side pass-through that tells how far into the file what it wrote reaches.</summary>
+internal sealed class ReportingStream : Stream
+{
+    private readonly Stream _inner;
+    private readonly Action<long> _at;
+    private long _pos;
+
+    public ReportingStream(Stream inner, long start, Action<long> at) { _inner = inner; _pos = start; _at = at; }
+
+    public override bool CanRead => false;
+    public override bool CanSeek => false;
+    public override bool CanWrite => true;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override void Flush() => _inner.Flush();
+    public override Task FlushAsync(CancellationToken ct) => _inner.FlushAsync(ct);
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) { _inner.Write(buffer, offset, count); _pos += count; _at(_pos); }
+    public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default)
+    {
+        await _inner.WriteAsync(buffer, ct);
+        _pos += buffer.Length;
+        _at(_pos);
+    }
+    public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken ct) => WriteAsync(buffer.AsMemory(offset, count), ct).AsTask();
 }

@@ -28,6 +28,19 @@ public sealed class ReadAhead : IDisposable
         public required ItemDto Item;
         public long At;
         public DateTime Touched = DateTime.UtcNow;
+        /// <summary>
+        /// Where the player really reads in the file (the bytes it is sent): reading ahead goes from there. A video's
+        /// bytes don't follow its time evenly (a recording of a still screen, then a busy one), so a guess from the
+        /// average bit rate can be minutes off, and was: the player fetched alone while the guessed part was loaded.
+        /// </summary>
+        public long PlayerAt = -1;
+        public DateTime PlayerAtTime;
+        /// <summary>Its pace here: bytes per second of video, measured from what the player went through (0: not yet).</summary>
+        public double Rate;
+        public readonly Queue<(double Sec, long Byte)> Samples = new();
+        /// <summary>The playhead as last told (and when): a jump is a seek, after which the player's old place counts no more.</summary>
+        public double LastSeconds = -1;
+        public DateTime LastTold, SeekedAt = DateTime.MinValue;
         public readonly StreamCache.AheadMark Mark = new();
         public readonly CancellationTokenSource Cts = new();
     }
@@ -53,6 +66,7 @@ public sealed class ReadAhead : IDisposable
         if (_peers.OwnCopyPath(item) is not null || _downloads.CompletedCopy(peerId, item.Id, item.Size) is not null)
             return new BufferDto { Size = item.Size, Ranges = new() { new[] { 0L, item.Size - 1 } }, Local = true };
         var at = Position(item, seconds);
+        var rate = AverageRate(item);
         if (_cache.Enabled)
         {
             Session? old = null, s;
@@ -60,24 +74,58 @@ public sealed class ReadAhead : IDisposable
             {
                 if (_s is { } cur && cur.PeerId == peerId && cur.Item.Id == item.Id && cur.Item.Size == item.Size && !cur.Cts.IsCancellationRequested) s = cur;
                 else { old = _s; _s = s = new Session { PeerId = peerId, Item = item }; }
-                s.At = at; s.Touched = DateTime.UtcNow;
+                var now = DateTime.UtcNow;
+                s.Touched = now;
+                // a seek: the time jumped (more than a few seconds off from playing on, or back)
+                if (s.LastSeconds >= 0 && Math.Abs(seconds - (s.LastSeconds + (now - s.LastTold).TotalSeconds)) > 4) { s.SeekedAt = now; s.Samples.Clear(); }
+                s.LastSeconds = seconds; s.LastTold = now;
+                if (s.PlayerAt >= 0 && now - s.PlayerAtTime < TimeSpan.FromSeconds(30) && s.PlayerAtTime > s.SeekedAt)
+                {
+                    // the player's own place in the file; and its pace here, from how far it went in the last seconds
+                    at = Math.Min(s.PlayerAt, item.Size - 1); // (read to its end: its last byte)
+                    if (s.Samples.Count > 0 && (seconds < s.Samples.Last().Sec || at < s.Samples.Last().Byte)) s.Samples.Clear(); // (a seek back)
+                    s.Samples.Enqueue((seconds, at));
+                    while (s.Samples.Count > 20) s.Samples.Dequeue();
+                    var (f, l) = (s.Samples.Peek(), s.Samples.Last());
+                    if (l.Sec - f.Sec >= 4 && l.Byte > f.Byte) s.Rate = (l.Byte - f.Byte) / (l.Sec - f.Sec);
+                }
+                s.At = at;
+                if (s.Rate > 0) rate = s.Rate;
             }
             if (old is not null) Stop(old);
             Start(s); // (once per session)
             _cache.Keep(peerId, item); // (while it is open, a long pause doesn't let it expire)
         }
         var ranges = _cache.Cached(peerId, item).Select(r => new[] { r.From, r.To }).ToList();
-        var ahead = ranges.FirstOrDefault(r => r[0] <= at && r[1] >= at) is { } run ? run[1] - at + 1 : 0;
-        return new BufferDto { Size = item.Size, Ranges = ranges, AheadSeconds = item.DurationMs is > 0 ? ahead * (item.DurationMs.Value / 1000.0) / item.Size : 0 };
+        var run = ranges.FirstOrDefault(r => r[0] <= at && r[1] >= at);
+        var ahead = run is null ? 0 : run[1] - at + 1;
+        // loaded to its very end: all the rest of it is here
+        var seconds_ = run is not null && run[1] >= item.Size - 1 && item.DurationMs is > 0 ? Math.Max(0, item.DurationMs.Value / 1000.0 - seconds)
+                     : rate > 0 ? ahead / rate : 0;
+        return new BufferDto { Size = item.Size, Ranges = ranges, AheadSeconds = seconds_ };
     }
+
+    /// <summary>The player was sent bytes of this video up to <paramref name="position"/>: reading ahead follows it.</summary>
+    public void PlayerRead(string peerId, string itemId, long position)
+    {
+        lock (_lock)
+        {
+            if (_s is not { } s || s.PeerId != peerId || s.Item.Id != itemId) return;
+            s.PlayerAt = position; s.PlayerAtTime = DateTime.UtcNow;
+            Interlocked.Exchange(ref s.At, position);
+        }
+    }
+
+    private static double AverageRate(ItemDto item) => item.DurationMs is > 0 ? item.Size * 1000.0 / item.DurationMs.Value : 0;
 
     /// <summary>The byte at a time in the video (its average bit rate: near enough for reading ahead).</summary>
     private static long Position(ItemDto item, double seconds)
         => item.DurationMs is > 0 ? Math.Clamp((long)(item.Size * (seconds * 1000 / item.DurationMs.Value)), 0, item.Size - 1) : 0;
 
-    private long Window(ItemDto item)
+    /// <summary>10 s of the video in bytes: at its pace where it plays (measured), else its average.</summary>
+    private long Window(ItemDto item, double measured = 0)
     {
-        var rate = item.DurationMs is > 0 ? item.Size * 1000.0 / item.DurationMs.Value : 0;
+        var rate = measured > 0 ? measured : AverageRate(item);
         var want = rate > 0 ? (long)(rate * AheadSeconds) : UnknownRate; // (its length unknown: no bit rate to go by)
         // (never more than a tenth of the cache: what was watched before stays)
         return Math.Clamp(want, MinAhead, Math.Max(MinAhead, Math.Min(MaxAhead, _cache.Capacity / 10)));
@@ -134,6 +182,9 @@ public sealed class ReadAhead : IDisposable
             {
                 if (DateTime.UtcNow - s.Touched > Idle) break;   // the player stopped telling: closed
                 var at = Interlocked.Read(ref s.At);
+                // (the video's pace where it plays now, once known)
+                window = Window(item, s.Rate);
+                refill = (long)(window * (RefillBelowSeconds / AheadSeconds));
                 // every few seconds: what is far behind the playhead (or far ahead, after a seek back) goes
                 if (DateTime.UtcNow - trimmedAt > TimeSpan.FromSeconds(5))
                 {

@@ -786,7 +786,11 @@ Downloads read through the stream cache (below), so whatever was already watched
 - **Viewer side.** The player's requests go to `PeerMedia`: the same video in my own shares (name + size)
   or a finished download of it plays from disk; otherwise bytes come through the **stream cache**
   (read ahead of the player by `ReadAhead`: the app posts the playhead every second, `POST /api/peers/{id}/buffer`
-  {itemId, at} → the loaded byte runs, for the seek bar; from the playhead's byte (its average bit rate) the missing
+  {itemId, at} → the loaded byte runs and how many seconds are loaded ahead (the seek bar draws that from the
+  playhead: a video's bytes don't follow its time evenly, so byte ranges drawn on a time bar landed minutes away);
+  from where the player really reads (`PeerMedia` reports the bytes it sends the player; the even guess from the
+  average bit rate only until then, and after a seek until its first request; its pace there is measured from that)
+  the missing
   blocks up to 10 s ahead (whatever its bit rate makes that, at most 128 MB and a tenth of the cache; 8 MB when its
   length is unknown) are fetched as watching, up to that mark and 4 MB at a time at most, once less
   than 7 s are left; the player's own requests wait up to 3 s for a block being read ahead

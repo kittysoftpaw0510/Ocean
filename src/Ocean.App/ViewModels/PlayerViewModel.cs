@@ -339,7 +339,12 @@ public partial class PlayerViewModel : ObservableObject
             _told = (peer.Id, id);
             var b = await _main.Api.PostAsync<BufferDto>($"/api/peers/{peer.Id}/buffer", new BufferAskDto { ItemId = id, At = PositionSeconds });
             if (b is null || b.Size <= 0 || !ReferenceEquals(Peer, peer)) return;
-            Buffered = b.Ranges.Select(r => (r[0] / (double)b.Size, (r[1] + 1) / (double)b.Size)).ToList();
+            // from the playhead as far as it is loaded ahead (a video's bytes don't follow its time evenly: drawing
+            // byte ranges on a time bar put them in the wrong places)
+            var d = DurationSeconds;
+            Buffered = b.Local ? new List<(double, double)> { (0, 1) }
+                : d > 0 && b.AheadSeconds >= 0.5 ? new List<(double, double)> { (PositionSeconds / d, Math.Min(1, (PositionSeconds + b.AheadSeconds) / d)) }
+                : Array.Empty<(double, double)>();
             BufferText = b.Local ? "On this PC" : b.AheadSeconds >= 1 ? $"Loaded {Core.Format.Duration(TimeSpan.FromSeconds(b.AheadSeconds))} ahead" : "";
         }
         catch { }
