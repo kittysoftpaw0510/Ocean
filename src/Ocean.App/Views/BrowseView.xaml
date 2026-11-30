@@ -29,6 +29,29 @@
             </Setter>
         </Style>
 
+        <!-- a split button: one pill; its main half does the thing, the small ▾ half offers more (a menu) -->
+        <Style x:Key="SplitHalf" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="12,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="#1FFFFFFF"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Background" Value="#33000000"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- segmented / toggle buttons driven by VM state -->
         <Style x:Key="SegBtn" TargetType="Button" BasedOn="{StaticResource BtnIcon}">
             <Setter Property="Width" Value="30"/>
@@ -467,14 +490,14 @@
             <StackPanel Orientation="Horizontal">
                 <Border Background="{StaticResource Bg1}" CornerRadius="7" Padding="2" BorderBrush="{StaticResource Border}" BorderThickness="1">
                     <StackPanel Orientation="Horizontal">
-                        <Button Content="&#xE80A;" ToolTip="Large tiles" Command="{Binding SetViewCommand}" CommandParameter="Grid">
+                        <Button Content="&#xF0E2;" ToolTip="Large tiles" Command="{Binding SetViewCommand}" CommandParameter="Grid">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource SegBtn}">
                                     <Style.Triggers><DataTrigger Binding="{Binding ViewMode}" Value="Grid"><Setter Property="Background" Value="{StaticResource Bg3}"/><Setter Property="Foreground" Value="{StaticResource Accent}"/></DataTrigger></Style.Triggers>
                                 </Style>
                             </Button.Style>
                         </Button>
-                        <Button Content="&#xF0E2;" ToolTip="Small tiles" Command="{Binding SetViewCommand}" CommandParameter="Tiles">
+                        <Button Content="&#xE80A;" ToolTip="Small tiles" Command="{Binding SetViewCommand}" CommandParameter="Tiles">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource SegBtn}">
                                     <Style.Triggers><DataTrigger Binding="{Binding ViewMode}" Value="Tiles"><Setter Property="Background" Value="{StaticResource Bg3}"/><Setter Property="Foreground" Value="{StaticResource Accent}"/></DataTrigger></Style.Triggers>
@@ -527,21 +550,49 @@
             </StackPanel>
 
             <StackPanel Orientation="Horizontal">
-                <Button Style="{StaticResource BtnPrimary}" Command="{Binding DownloadSelectedCommand}" Visibility="{Binding SelectedCount, Converter={StaticResource CountToVis}}" Margin="0,0,2,0">
-                    <TextBlock Foreground="{StaticResource AccentText}"><Run Text="Download "/><Run Text="{Binding SelectedCount, Mode=OneWay}"/><Run Text=" selected"/></TextBlock>
-                </Button>
-                <Button Style="{StaticResource BtnPrimary}" Command="{Binding DownloadSelectedToCommand}" Visibility="{Binding SelectedCount, Converter={StaticResource CountToVis}}" Margin="0,0,8,0"
-                        Padding="8,0" ToolTip="Download the selected ones into a folder you choose" AutomationProperties.Name="Download selected to a folder">
-                    <TextBlock Text="&#xE8DA;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentText}"/>
-                </Button>
-                <Button Style="{StaticResource BtnGhost}" Command="{Binding DownloadShareCommand}" CommandParameter="{Binding SelectedShare}" ToolTip="Download every file shown here to your downloads folder">
+                <!-- download the selected ones: one pill, its ▾ downloads them into a folder you choose -->
+                <Border Background="{StaticResource Accent}" CornerRadius="6" ClipToBounds="True" Height="32" Margin="0,0,8,0"
+                        Visibility="{Binding SelectedCount, Converter={StaticResource CountToVis}}">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE896;" Style="{StaticResource Icon}" Margin="0,0,8,0"/>
-                        <TextBlock Text="{Binding DownloadAllLabel}"/>
+                        <Button Style="{StaticResource SplitHalf}" Tag="6,0,0,6" Command="{Binding DownloadSelectedCommand}" ToolTip="Download them to your downloads folder">
+                            <TextBlock Foreground="{StaticResource AccentText}" FontWeight="SemiBold"><Run Text="Download "/><Run Text="{Binding SelectedCount, Mode=OneWay}"/><Run Text=" selected"/></TextBlock>
+                        </Button>
+                        <Rectangle Width="1" Margin="0,7" Fill="#330A1120"/>
+                        <Button Style="{StaticResource SplitHalf}" Padding="9,0" Tag="0,6,6,0" Click="SplitMenu_Click" ToolTip="More: download them into a folder you choose" AutomationProperties.Name="More download choices">
+                            <TextBlock Text="&#xE70D;" Style="{StaticResource Icon}" FontSize="10" Foreground="{StaticResource AccentText}"/>
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Download to a folder…" Command="{Binding DownloadSelectedToCommand}">
+                                        <MenuItem.Icon><TextBlock Text="&#xE8DA;" Style="{StaticResource Icon}"/></MenuItem.Icon>
+                                    </MenuItem>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
                     </StackPanel>
-                </Button>
-                <Button Style="{StaticResource BtnIcon}" Content="&#xE8DA;" Command="{Binding DownloadShareToCommand}" CommandParameter="{Binding SelectedShare}" Margin="2,0,0,0"
-                        ToolTip="Download it into a folder you choose" AutomationProperties.Name="Download to a folder"/>
+                </Border>
+                <!-- download all (or this folder): the same, quieter -->
+                <Border CornerRadius="6" ClipToBounds="True" Height="32" BorderThickness="1" BorderBrush="{StaticResource Border}">
+                    <StackPanel Orientation="Horizontal">
+                        <Button Style="{StaticResource SplitHalf}" Tag="6,0,0,6" Foreground="{StaticResource TextMuted}" Command="{Binding DownloadShareCommand}" CommandParameter="{Binding SelectedShare}"
+                                ToolTip="Download every file shown here to your downloads folder">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE896;" Style="{StaticResource Icon}" Margin="0,0,8,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                <TextBlock Text="{Binding DownloadAllLabel}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            </StackPanel>
+                        </Button>
+                        <Rectangle Width="1" Margin="0,7" Fill="{StaticResource Border}"/>
+                        <Button Style="{StaticResource SplitHalf}" Foreground="{StaticResource TextMuted}" Padding="9,0" Tag="0,6,6,0" Click="SplitMenu_Click" ToolTip="More: download it into a folder you choose" AutomationProperties.Name="More download choices">
+                            <TextBlock Text="&#xE70D;" Style="{StaticResource Icon}" FontSize="10" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Download to a folder…" Command="{Binding DownloadShareToCommand}" CommandParameter="{Binding SelectedShare}">
+                                        <MenuItem.Icon><TextBlock Text="&#xE8DA;" Style="{StaticResource Icon}"/></MenuItem.Icon>
+                                    </MenuItem>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </c:FitBar>
 

@@ -56,4 +56,14 @@ public partial class BrowseView : UserControl
     {
         if ((sender as MenuItem)?.DataContext is ShareChipVm chip) Vm?.UnlockCommand.Execute(chip);
     }
+
+    /// <summary>A split button's ▾: its menu, under it (the menu works on this page's view model).</summary>
+    private void SplitMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { ContextMenu: { } menu } b) return;
+        menu.PlacementTarget = b;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.DataContext = DataContext;
+        menu.IsOpen = true;
+    }
 }
