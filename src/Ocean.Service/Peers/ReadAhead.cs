@@ -5,8 +5,8 @@ namespace Ocean.Service.Peers;
 
 /// <summary>
 /// Buffers a little ahead of the player, as a browser does with a video on the web: while a video from another PC is
-/// open, about 30 s from the playhead on are fetched into the stream cache (4 to 96 MB), topped up once less than 20 s
-/// are left (also while paused, up to that much). A seek starts again from there. The player then reads from the
+/// open, about 10 s from the playhead on are fetched into the stream cache (its bit rate decides the bytes; at most
+/// 128 MB), topped up once less than 7 s are left (also while paused, up to that much). A seek starts again from there. The player then reads from the
 /// disk; its own requests wait for blocks being fetched instead of fetching them twice. The app tells where the
 /// playhead is about once a second (and gets back what is loaded, for the seek bar). When the player closes (or
 /// opens another video, or stops telling for 15 s), reading ahead stops and the video leaves the cache at once: the
@@ -14,8 +14,9 @@ namespace Ocean.Service.Peers;
 /// </summary>
 public sealed class ReadAhead : IDisposable
 {
-    private const double AheadSeconds = 30, RefillBelowSeconds = 20;
-    private const long MinAhead = 4L * 1024 * 1024, MaxAhead = 96L * 1024 * 1024, Chunk = 4L * 1024 * 1024;
+    // a fixed time ahead of the playhead, whatever the video: its bytes follow from its bit rate
+    private const double AheadSeconds = 10, RefillBelowSeconds = 7;
+    private const long MinAhead = 1L * 1024 * 1024, MaxAhead = 128L * 1024 * 1024, Chunk = 4L * 1024 * 1024, UnknownRate = 8L * 1024 * 1024;
     private static readonly TimeSpan Idle = TimeSpan.FromSeconds(15);
 
     private sealed class Session
@@ -74,7 +75,7 @@ public sealed class ReadAhead : IDisposable
     private long Window(ItemDto item)
     {
         var rate = item.DurationMs is > 0 ? item.Size * 1000.0 / item.DurationMs.Value : 0;
-        var want = rate > 0 ? (long)(rate * AheadSeconds) : 16L * 1024 * 1024;
+        var want = rate > 0 ? (long)(rate * AheadSeconds) : UnknownRate; // (its length unknown: no bit rate to go by)
         // (never more than a tenth of the cache: what was watched before stays)
         return Math.Clamp(want, MinAhead, Math.Max(MinAhead, Math.Min(MaxAhead, _cache.Capacity / 10)));
     }
@@ -132,7 +133,8 @@ public sealed class ReadAhead : IDisposable
                     try { await Task.Delay(500, ct); } catch (OperationCanceledException) { break; }
                     continue;
                 }
-                var to = Math.Min(item.Size - 1, from + Chunk - 1);
+                // up to the 10 s mark, no further (in the cache's 1 MB blocks), at most a chunk at a time
+                var to = Math.Min(item.Size - 1, Math.Min(from + Chunk - 1, Math.Max(from, at + window - 1)));
                 // (only up to the next part already here)
                 var gap = _cache.Cached(s.PeerId, item).FirstOrDefault(r => r.From > from);
                 if (gap.To > 0 && gap.From - 1 < to) to = gap.From - 1;

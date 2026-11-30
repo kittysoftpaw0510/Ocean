@@ -18,7 +18,7 @@ and every byte between them travels over mutually authenticated, end-to-end encr
   and a colour per family, and its extension: DOCX, XLSX, ZIP…). Leftovers of other programs (half downloads,
   temporary and lock files, `Thumbs.db`) are never shared. Both Browse and *My shares* can show one kind alone
   in the folder shown and sort by *Type*. Ocean 1.6.4 and older are not told about these files.
-- **Loaded ahead while you watch**, as a browser does with a video on the web: about 30 s from where you are are
+- **Loaded ahead while you watch**, as a browser does with a video on the web: about 10 s from where you are are
   fetched ahead and topped up as it plays (also while paused); a seek loads from the new place. The seek bar shows
   what is loaded (light) beyond what was played, and the network can hiccup without the picture stopping. Nothing
   is kept: when you close the video (or open another) its bytes are deleted at once, and anything left unused for

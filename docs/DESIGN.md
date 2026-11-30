@@ -786,13 +786,14 @@ Downloads read through the stream cache (below), so whatever was already watched
   or a finished download of it plays from disk; otherwise bytes come through the **stream cache**
   (read ahead of the player by `ReadAhead`: the app posts the playhead every second, `POST /api/peers/{id}/buffer`
   {itemId, at} → the loaded byte runs, for the seek bar; from the playhead's byte (its average bit rate) the missing
-  blocks up to 30 s ahead (4–96 MB, at most a tenth of the cache) are fetched 4 MB at a time as watching, once less
-  than 20 s are left; the player's own requests wait up to 3 s for a block being read ahead
+  blocks up to 10 s ahead (whatever its bit rate makes that, at most 128 MB and a tenth of the cache; 8 MB when its
+  length is unknown) are fetched as watching, up to that mark and 4 MB at a time at most, once less
+  than 7 s are left; the player's own requests wait up to 3 s for a block being read ahead
   (`StreamCache.AheadMark`) and otherwise fetch one block, so nothing comes twice; a new video replaces the session,
   15 s without a post, or `POST /api/peers/{id}/buffer/close` from the player (closed, or another video), ends it,
   and the video leaves the cache at once (`StreamCache.Forget`; still read by a download or a bridge: when that
-  ends). Measured at a 6 MB/s owner: 20–30 s ahead, 16 MB of a 99 MB video after 20 s, the player's longest
-  wait 5 ms; gone 0.3 s after the player closed. Ocean 1.7.5–1.7.6 also fetched the start of the files in
+  ends). Measured at a 6 MB/s owner: 6–11 s ahead, 14 MB of a 51 MB video after 25 s, the player's longest
+  wait 13 ms; gone 0.3 s after the player closed. Ocean 1.7.5–1.7.6 also fetched the start of the files in
   view while browsing (`X-Ocean-Purpose: prefetch`, still served after viewers, without a slot); that went: it
   fetched too much.)
   LRU eviction beyond the size in Settings (default 5 GB, 0 = off). It holds a video only while it is in use: what
