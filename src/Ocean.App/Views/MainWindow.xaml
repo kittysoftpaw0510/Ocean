@@ -116,16 +116,34 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- brand -->
-                <Button Grid.Row="0" Style="{StaticResource NavBtn}" Command="{Binding ShowHomeCommand}" Margin="8,12,8,4" Padding="8,6">
-                    <StackPanel Orientation="Horizontal">
-                        <Image x:Name="Logo" Width="30" Height="30" VerticalAlignment="Center"/>
-                        <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="Ocean" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
-                            <TextBlock Style="{StaticResource Dim}" Text="{Binding IdentityText}" MaxWidth="180" ToolTip="{Binding MyHost}" ToolTipService.InitialShowDelay="400"/>
+                <!-- brand (home), and the settings beside it: a gear -->
+                <Grid Grid.Row="0" Margin="8,12,10,4">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Button Style="{StaticResource NavBtn}" Command="{Binding ShowHomeCommand}" Padding="8,6">
+                        <StackPanel Orientation="Horizontal">
+                            <Image x:Name="Logo" Width="30" Height="30" VerticalAlignment="Center"/>
+                            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="Ocean" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
+                                <TextBlock Style="{StaticResource Dim}" Text="{Binding IdentityText}" MaxWidth="140" TextTrimming="CharacterEllipsis" ToolTip="{Binding MyHost}" ToolTipService.InitialShowDelay="400"/>
+                            </StackPanel>
                         </StackPanel>
-                    </StackPanel>
-                </Button>
+                    </Button>
+                    <Button Grid.Column="1" Content="&#xE713;" Command="{Binding ShowSettingsCommand}" ToolTip="Settings" AutomationProperties.Name="Settings"
+                            VerticalAlignment="Center" Margin="4,0,0,0">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource BtnIcon}">
+                                <Setter Property="FontSize" Value="16"/>
+                                <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Nav}" Value="settings">
+                                        <Setter Property="Background" Value="{StaticResource Bg3}"/>
+                                        <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                </Grid>
 
                 <!-- search -->
                 <Grid Grid.Row="1" Margin="14,8,14,10">
@@ -272,52 +290,36 @@
                             <TextBlock Text="Downloads" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                         </DockPanel>
                     </Button>
-                    <Button Command="{Binding ShowSettingsCommand}">
-                        <Button.Style>
-                            <Style TargetType="Button" BasedOn="{StaticResource NavBtn}">
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding Nav}" Value="settings">
-                                        <Setter Property="Background" Value="{StaticResource Bg3}"/>
-                                        <Setter Property="Foreground" Value="{StaticResource Text}"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Button.Style>
-                        <DockPanel>
-                            <TextBlock Text="&#xE713;" Style="{StaticResource Icon}" Width="24" HorizontalAlignment="Left"/>
-                            <TextBlock Text="Settings" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                        </DockPanel>
-                    </Button>
                     <!-- my screen: share it, record it. A pair of its own, tinted, unlike the pages above: these start
                          something. Each half turns red while it runs (Share: "Stop sharing"; Record: its time, amber
                          while paused); a click then stops it. Right-click Record: record the same again. -->
-                    <Border Margin="12,10,12,6" CornerRadius="10" BorderThickness="1" Padding="3" ClipToBounds="True">
+                    <Border Margin="12,8,12,4" CornerRadius="8" BorderThickness="1" Padding="2" ClipToBounds="True">
                         <Border.BorderBrush>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                <GradientStop Color="#662DD4BF" Offset="0"/>
-                                <GradientStop Color="#66818CF8" Offset="1"/>
+                                <GradientStop Color="#4D2DD4BF" Offset="0"/>
+                                <GradientStop Color="#4D818CF8" Offset="1"/>
                             </LinearGradientBrush>
                         </Border.BorderBrush>
                         <Border.Background>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop Color="#1F2DD4BF" Offset="0"/>
-                                <GradientStop Color="#1F818CF8" Offset="1"/>
+                                <GradientStop Color="#142DD4BF" Offset="0"/>
+                                <GradientStop Color="#14818CF8" Offset="1"/>
                             </LinearGradientBrush>
                         </Border.Background>
                         <Border.Resources>
                             <Style x:Key="PairBtn" TargetType="Button">
                                 <Setter Property="Foreground" Value="#CFFAF4"/>
                                 <Setter Property="Background" Value="Transparent"/>
-                                <Setter Property="Height" Value="34"/>
+                                <Setter Property="Height" Value="28"/>
                                 <Setter Property="Cursor" Value="Hand"/>
                                 <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
                                 <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
-                                <Setter Property="FontSize" Value="12.5"/>
+                                <Setter Property="FontSize" Value="12"/>
                                 <Setter Property="FontWeight" Value="SemiBold"/>
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="Button">
-                                            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7" Padding="6,0">
+                                            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="6,0">
                                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
                                             <ControlTemplate.Triggers>
@@ -339,8 +341,8 @@
                                         <Setter Property="Content">
                                             <Setter.Value>
                                                 <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="&#xE7F4;" Style="{StaticResource Icon}" FontSize="13" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                                                    <TextBlock Text="Share screen" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="&#xE7F4;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="Share" VerticalAlignment="Center"/>
                                                 </StackPanel>
                                             </Setter.Value>
                                         </Setter>
@@ -353,8 +355,8 @@
                                                 <Setter Property="Content">
                                                     <Setter.Value>
                                                         <StackPanel Orientation="Horizontal">
-                                                            <Ellipse Width="8" Height="8" Fill="#FB7185" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                                                            <TextBlock Text="Stop sharing" VerticalAlignment="Center"/>
+                                                            <Ellipse Width="7" Height="7" Fill="#FB7185" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                                            <TextBlock Text="Stop" VerticalAlignment="Center"/>
                                                         </StackPanel>
                                                     </Setter.Value>
                                                 </Setter>
@@ -363,7 +365,7 @@
                                     </Style>
                                 </Button.Style>
                             </Button>
-                            <Border Grid.Column="1" Width="1" Margin="2,7" Background="#40818CF8"/>
+                            <Border Grid.Column="1" Width="1" Margin="2,6" Background="#33818CF8"/>
                             <Button Grid.Column="2" AutomationProperties.Name="Record my screen">
                                 <Button.ContextMenu>
                                     <ContextMenu>
@@ -379,9 +381,9 @@
                                         <Setter Property="Content">
                                             <Setter.Value>
                                                 <StackPanel Orientation="Horizontal">
-                                                    <Grid Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center">
-                                                        <Ellipse Stroke="#FB7185" StrokeThickness="1.5"/>
-                                                        <Ellipse Width="6" Height="6" Fill="#FB7185"/>
+                                                    <Grid Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                        <Ellipse Stroke="#FB7185" StrokeThickness="1.4"/>
+                                                        <Ellipse Width="5" Height="5" Fill="#FB7185"/>
                                                     </Grid>
                                                     <TextBlock Text="Record" VerticalAlignment="Center"/>
                                                 </StackPanel>
@@ -396,7 +398,7 @@
                                                 <Setter Property="Content">
                                                     <Setter.Value>
                                                         <StackPanel Orientation="Horizontal">
-                                                            <Ellipse Width="8" Height="8" Margin="0,0,7,0" VerticalAlignment="Center">
+                                                            <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
                                                                 <Ellipse.Style>
                                                                     <Style TargetType="Ellipse">
                                                                         <Setter Property="Fill" Value="#FB7185"/>
