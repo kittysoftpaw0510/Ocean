@@ -195,7 +195,8 @@ has two networking modes (`NetworkCompat`):
 - Duration/resolution come from Shell properties (`System.Media.Duration`, `System.Video.FrameWidth`, a
   picture's `System.Image.HorizontalSize`), thumbnails from `IShellItemImageFactory`, the same providers Explorer
   uses (a picture itself, a song's cover, a video's frame), run on a dedicated STA thread, pre-generated in the
-  background and cached as 320×180 JPEGs keyed by item id + mtime. A PDF: its pages and first-page preview
+  background and cached as 320×180 JPEGs keyed by item id + mtime (which are settled is kept in memory: the
+  background pass used to ask the disk twice per shared file every 3 s, ~300 operations a second for 300 files). A PDF: its pages and first-page preview
   through Windows' PDF engine (`Windows.Data.Pdf`, `PdfFiles`; Windows has no dependable PDF thumbnail of its own).
 - **Kinds** (`MediaKinds`): videos, music (mp3, m4a, aac, flac, wav, ogg/opus, wma, aiff, mka), pictures (jpg,
   png, gif, bmp, webp, heic/heif, avif, tiff) and PDFs. A share's `Kinds` say which of its folders' files it
@@ -793,7 +794,10 @@ Downloads read through the stream cache (below), so whatever was already watched
   15 s without a post, or `POST /api/peers/{id}/buffer/close` from the player (closed, or another video), ends it,
   and the video leaves the cache at once (`StreamCache.Forget`; still read by a download or a bridge: when that
   ends). Measured at a 6 MB/s owner: 6–11 s ahead, 14 MB of a 51 MB video after 25 s, the player's longest
-  wait 13 ms; gone 0.3 s after the player closed. Ocean 1.7.5–1.7.6 also fetched the start of the files in
+  wait 13 ms; gone 0.3 s after the player closed. While it plays, what lies more than a minute behind the playhead
+  (8–256 MB, by its bit rate; never more than the cache's size with what is ahead), or far ahead after a seek back,
+  is let go every 5 s (`StreamCache.Trim`: off the map, `FSCTL_SET_ZERO_DATA` frees it): a 5-minute video watched
+  through held 30–37 MB on disk instead of all of it. Ocean 1.7.5–1.7.6 also fetched the start of the files in
   view while browsing (`X-Ocean-Purpose: prefetch`, still served after viewers, without a slot); that went: it
   fetched too much.)
   LRU eviction beyond the size in Settings (default 5 GB, 0 = off). It holds a video only while it is in use: what

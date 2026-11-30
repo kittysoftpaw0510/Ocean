@@ -25,7 +25,19 @@ public sealed class ThumbnailService
 
     public bool Has(ItemRecord item) => File.Exists(JpegPath(item));
 
-    public bool Tried(ItemRecord item) => item.Kind == MediaKinds.File || File.Exists(JpegPath(item)) || File.Exists(NonePath(item));
+    // files whose preview is settled (made, or known not to be possible): asked about again and again by the
+    // background pass, they are answered from memory, not with two disk lookups per shared file every few seconds
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _settled = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool Tried(ItemRecord item)
+    {
+        if (item.Kind == MediaKinds.File) return true;
+        var key = JpegPath(item);
+        if (_settled.ContainsKey(key)) return true;
+        if (!File.Exists(key) && !File.Exists(NonePath(item))) return false;
+        _settled[key] = 0;
+        return true;
+    }
 
     /// <summary>Returns the path of the cached JPEG, generating it if necessary; null when unavailable.</summary>
     public Task<string?> GetOrCreateAsync(string itemId, CancellationToken ct = default)
@@ -56,11 +68,13 @@ public sealed class ThumbnailService
             if (bytes is null || bytes.Length == 0)
             {
                 try { File.WriteAllBytes(NonePath(item), Array.Empty<byte>()); } catch { }
+                _settled[jpeg] = 0;
                 return null;
             }
             var tmp = jpeg + ".tmp";
             await File.WriteAllBytesAsync(tmp, bytes, ct);
             File.Move(tmp, jpeg, overwrite: true);
+            _settled[jpeg] = 0;
             return jpeg;
         }
         catch (OperationCanceledException) { return null; }
@@ -74,6 +88,7 @@ public sealed class ThumbnailService
     /// <summary>Deletes cached thumbnails whose item no longer exists or whose file changed.</summary>
     public void Prune()
     {
+        _settled.Clear(); // (looked up again once: what was deleted is made again where still needed)
         try
         {
             var valid = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

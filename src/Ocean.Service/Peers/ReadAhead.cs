@@ -18,6 +18,9 @@ public sealed class ReadAhead : IDisposable
     private const double AheadSeconds = 10, RefillBelowSeconds = 7;
     private const long MinAhead = 1L * 1024 * 1024, MaxAhead = 128L * 1024 * 1024, Chunk = 4L * 1024 * 1024, UnknownRate = 8L * 1024 * 1024;
     private static readonly TimeSpan Idle = TimeSpan.FromSeconds(15);
+    /// <summary>What stays behind the playhead (seeking back that far is instant; further back comes again).</summary>
+    private const double BehindSeconds = 60;
+    private const long MinBehind = 8L * 1024 * 1024, MaxBehind = 256L * 1024 * 1024;
 
     private sealed class Session
     {
@@ -118,6 +121,12 @@ public sealed class ReadAhead : IDisposable
         // topped up only once less than this is left (fetching in bursts, not a trickle all the time)
         var refill = (long)(window * (RefillBelowSeconds / AheadSeconds));
         var fetched = 0L;
+        // what stays of it while it plays: a minute behind the playhead and what is read ahead, never more than the
+        // cache's size (the video being watched is in use: the cache's own clean-up can't touch it)
+        var rate = item.DurationMs is > 0 ? item.Size * 1000.0 / item.DurationMs.Value : 0;
+        var behind = Math.Clamp(rate > 0 ? (long)(rate * BehindSeconds) : 32L * 1024 * 1024, MinBehind, MaxBehind);
+        behind = Math.Max(StreamCache.BlockSize, Math.Min(behind, _cache.Capacity - window * 2));
+        var trimmedAt = DateTime.MinValue; var trimmed = 0L;
         _log.LogInformation("reading ahead of the player: {Name} from {Peer} (about {MB} MB ahead)", item.Name, _peers.NameOf(s.PeerId), window / (1024 * 1024));
         try
         {
@@ -125,6 +134,12 @@ public sealed class ReadAhead : IDisposable
             {
                 if (DateTime.UtcNow - s.Touched > Idle) break;   // the player stopped telling: closed
                 var at = Interlocked.Read(ref s.At);
+                // every few seconds: what is far behind the playhead (or far ahead, after a seek back) goes
+                if (DateTime.UtcNow - trimmedAt > TimeSpan.FromSeconds(5))
+                {
+                    trimmedAt = DateTime.UtcNow;
+                    trimmed += _cache.Trim(s.PeerId, item, at - behind, at + window * 2 + Chunk);
+                }
                 // enough loaded ahead (more than the refill mark, without a gap): nothing to do now
                 var gapAt = _cache.FirstMissing(s.PeerId, item, at, at + refill - 1);
                 var next = gapAt is null ? null : _cache.FirstMissing(s.PeerId, item, at, at + window - 1);
@@ -163,7 +178,7 @@ public sealed class ReadAhead : IDisposable
             _cache.SetAhead(s.PeerId, item, null);
             lock (_lock) { _running.Remove(s); if (ReferenceEquals(_s, s)) _s = null; }
             s.Cts.Cancel();
-            _log.LogInformation("reading ahead of {Name} ended ({MB:0} MB read ahead)", item.Name, fetched / (1024.0 * 1024));
+            _log.LogInformation("reading ahead of {Name} ended ({MB:0} MB read ahead, {Trimmed:0} MB let go while playing)", item.Name, fetched / (1024.0 * 1024), trimmed / (1024.0 * 1024));
             // watched: the video leaves the cache (nothing of it is kept on this PC)
             Forget(s.PeerId, item);
         }

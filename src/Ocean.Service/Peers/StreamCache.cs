@@ -128,6 +128,36 @@ public sealed class StreamCache
     /// <summary>A video nobody read for this long leaves the cache (the player closed long ago, a bridge's viewers left...).</summary>
     public static readonly TimeSpan KeepUnused = TimeSpan.FromMinutes(10);
 
+    /// <summary>
+    /// Keeps only [<paramref name="keepFrom"/>, <paramref name="keepTo"/>] of a video in the cache: the blocks outside
+    /// leave its map and their disk space is given back (the sparse file's range zeroed, which frees it). The bytes it
+    /// let go of.
+    /// </summary>
+    public long Trim(string peerId, ItemDto item, long keepFrom, long keepTo)
+    {
+        Entry? e;
+        lock (_lock) _entries.TryGetValue(Key(peerId, item), out e);
+        if (e is null) return 0;
+        var blocks = (int)((item.Size + BlockSize - 1) / BlockSize);
+        int first = (int)(Math.Max(0, keepFrom) / BlockSize), last = (int)(Math.Max(0, keepTo) / BlockSize);
+        var gone = Enumerable.Range(0, blocks).Where(b => (b < first || b > last) && e.Unmark(b)).ToList();
+        if (gone.Count == 0) return 0;
+        try
+        {
+            using var fs = new FileStream(e.DataPath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            for (var i = 0; i < gone.Count; )
+            {
+                var j = i;
+                while (j + 1 < gone.Count && gone[j + 1] == gone[j] + 1) j++;
+                ZeroRange(fs.SafeFileHandle, (long)gone[i] * BlockSize, e.BlockEnd(gone[j]) + 1);
+                i = j + 1;
+            }
+        }
+        catch (Exception ex) { _log.LogDebug("stream cache: trimming {Key}: {Msg}", e.Key, ex.Message); }
+        Save(e);
+        return gone.Sum(b => e.BlockEnd(b) - (long)b * BlockSize + 1);
+    }
+
     /// <summary>A video is still open in the player (a long pause): it doesn't count as unused.</summary>
     public void Keep(string peerId, ItemDto item)
     {
@@ -531,6 +561,20 @@ public sealed class StreamCache
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool DeviceIoControl(SafeFileHandle device, uint code, IntPtr inBuf, uint inSize, IntPtr outBuf, uint outSize, out uint returned, IntPtr overlapped);
     private const uint FsctlSetSparse = 0x000900C4;
+    private const uint FsctlSetZeroData = 0x000980C8;
+
+    /// <summary>Zeroes [from, to) of a sparse file: NTFS frees the space.</summary>
+    private static void ZeroRange(SafeFileHandle file, long from, long to)
+    {
+        var buf = Marshal.AllocHGlobal(16);
+        try
+        {
+            Marshal.WriteInt64(buf, 0, from);
+            Marshal.WriteInt64(buf, 8, to);
+            DeviceIoControl(file, FsctlSetZeroData, buf, 16, IntPtr.Zero, 0, out _, IntPtr.Zero);
+        }
+        finally { Marshal.FreeHGlobal(buf); }
+    }
     private static void CreateSparse(string path, long size)
     {
         using var fs = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
@@ -569,6 +613,17 @@ public sealed class StreamCache
         public bool Has(int b) { lock (_have) return b >= 0 && b < _have.Length && _have[b]; }
 
         /// <summary>Marks a block present; returns how many are present now.</summary>
+        /// <summary>Takes a block off the map; true when it was there.</summary>
+        public bool Unmark(int b)
+        {
+            lock (_have)
+            {
+                if (b < 0 || b >= _have.Length || !_have[b]) return false;
+                _have[b] = false; _count--;
+                return true;
+            }
+        }
+
         public int Mark(int b)
         {
             lock (_have)
